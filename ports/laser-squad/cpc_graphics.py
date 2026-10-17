@@ -461,3 +461,89 @@ def build_native_graphics(scenario: bytes, cpc: bytes | None) -> tuple[bytes, by
     if len(low) + len(high) != LARGE_NATIVE_SIZE:
         raise ValueError("unexpected native graphics size")
     return low, bytes(high)
+
+
+# The CPC loading screen is Side A's 16 KiB flag-FFH block, stored reversed
+# like the scenarios, in mode 0 (160 x 200, 16 pens). The preceding loader
+# block (flag 16H) sets the pens from 16 firmware colours that follow its
+# 27-byte firmware -> hardware colour table.
+CPC_SCREEN_FLAG = 0xFF
+CPC_SCREEN_SIZE = 0x4000
+CPC_SCREEN_LOADER_FLAG = 0x16
+CPC_FIRMWARE_TO_HARDWARE = bytes.fromhex("1404151c181d0c050d1606171e001f0e070f1202131a191b0a030b")
+
+# Loading-screen firmware colour -> TVC colour byte, picked by eye against the
+# CPC display: the pastel-yellow ground becomes bright yellow, pink bright
+# magenta, sky blue bright blue, and orange dim yellow.
+CPC_FIRMWARE_TO_TVC = {
+    0: 0x00,   # black
+    2: 0x01,   # bright blue -> dim blue
+    3: 0x04,   # red -> dim red
+    6: 0x44,   # bright red
+    10: 0x11,  # cyan -> dim cyan
+    11: 0x41,  # sky blue -> bright blue
+    15: 0x14,  # orange -> dim yellow
+    16: 0x45,  # pink -> bright magenta
+    20: 0x51,  # bright cyan
+    22: 0x15,  # pastel green -> dim white (unused pen)
+    24: 0x54,  # bright yellow
+    25: 0x54,  # pastel yellow -> bright yellow
+    26: 0x55,  # bright white
+}
+
+# The TVC shows the picture on the port's 192-line paper with the CRTC line
+# widened to 80 bytes (160 16-colour pixels). Lines 0-2 hold only the top of
+# the moon and lines 195-199 only ground, so those eight are dropped.
+LOADING_SCREEN_TOP = 3
+LOADING_SCREEN_LINES = 192
+LOADING_SCREEN_BYTES_PER_LINE = 80
+LOADING_SCREEN_SIZE = 0x3C00
+
+
+def _cpc_flag_block(paths: list[Path], flag: int, checked: bool = True) -> bytes:
+    """Return the data of the first block with this flag. The loader block
+    does not carry an XOR checksum; the tapes themselves are SHA-verified."""
+    for block in (block for path in paths for block in read_cdt_blocks(path)):
+        if block and block[0] == flag:
+            if not checked:
+                return block[1:]
+            checksum = 0
+            for value in block[:-1]:
+                checksum ^= value
+            if checksum != block[-1]:
+                raise ValueError(f"CPC block {flag:02X}H checksum mismatch")
+            return block[1:-1]
+    raise ValueError(f"CPC block {flag:02X}H not found")
+
+
+def cpc_loading_screen(paths: list[Path]) -> bytes:
+    """Return the VID0 image (0000H-3BFFH) of the CPC loading screen for the
+    TVC 16-colour mode with CRTC R1=80 and R6=48.
+
+    The TVC wires VRAM bits 0-5 to MA0-5, bits 6-7 to RA0-1, and bits 8-13 to
+    MA6-11, so with 80-byte lines each byte lands at a computed address.
+    """
+    screen = _cpc_flag_block(paths, CPC_SCREEN_FLAG)[::-1]
+    if len(screen) != CPC_SCREEN_SIZE:
+        raise ValueError("unexpected CPC loading screen size")
+    loader = _cpc_flag_block(paths, CPC_SCREEN_LOADER_FLAG, checked=False)
+    table = loader.find(CPC_FIRMWARE_TO_HARDWARE)
+    if table < 0:
+        raise ValueError("CPC loading-screen pens not found")
+    pens = loader[table + len(CPC_FIRMWARE_TO_HARDWARE):][:16]
+    colors = [CPC_FIRMWARE_TO_TVC[pen] for pen in pens]
+    image = bytearray(LOADING_SCREEN_SIZE)
+    for line in range(LOADING_SCREEN_LINES):
+        source_line = LOADING_SCREEN_TOP + line
+        source = (source_line // 8) * 80 + (source_line % 8) * 0x800
+        for column, byte in enumerate(screen[source:source + 80]):
+            # Mode 0: left pixel bits 7,3,5,1 and right pixel bits 6,2,4,0,
+            # each listed from pen bit 0 to bit 3.
+            left = (byte >> 7 & 1) | (byte >> 2 & 2) | (byte >> 3 & 4) | (byte << 2 & 8)
+            byte <<= 1
+            right = (byte >> 7 & 1) | (byte >> 2 & 2) | (byte >> 3 & 4) | (byte << 2 & 8)
+            address = (line // 4) * LOADING_SCREEN_BYTES_PER_LINE + column
+            vram = (line % 4) << 6 | address & 0x3F | (address & 0xFC0) << 2
+            # TVC 16-colour byte: left pixel IGRB in bits 7,5,3,1, right in 6,4,2,0.
+            image[vram] = colors[left] << 1 | colors[right]
+    return bytes(image)

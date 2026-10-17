@@ -35,13 +35,63 @@ TVC_LS_ENTRY:
         OUT (05H),A            ; so later speaker writes drive the DAC directly
         XOR A
         OUT (00H),A            ; black border
-        LD A,01H
-        CALL 7623H             ; original title interpreter
-        CALL TVC_LOADING_DELAY ; requested half-second loading presentation
+        ; With approval, the CPC loading screen replaces the original title
+        ; script (7623H), which stays in the block but is no longer called.
+        CALL TVC_SHOW_LOADING_SCREEN
+        CALL TVC_LOADING_DELAY ; requested loading presentation
         LD A,(TVC_OLD_MAPPER)
         LD (0003H),A
         OUT (02H),A
         EI
+        RET
+
+; Copy the converted CPC picture (cpc_graphics.cpc_loading_screen) to VID0
+; 0000H-3BFFH and show it in 16-colour mode with an 80-byte CRTC line. The
+; picture ends at 0BAFFH, so the part in page 2 goes through a U1 buffer
+; while page 2 alternates between U2 and VID0. VID0 3C00H-3FFFH holds the
+; loader's hidden code and is not touched. The loader restores R1, R2, and
+; GRAPHICS 4 after LSCODE has loaded, so the picture stays during that load.
+TVC_LOADING_SCREEN EQU 7F00H   ; LOADING_SCREEN_ADDR in build.py
+TVC_LOADING_SCREEN_BUFFER EQU 5B00H ; cleared again by the 5E28H entry
+TVC_SHOW_LOADING_SCREEN:
+        XOR A
+        OUT (60H),A            ; palette 0 black: keep GRAPHICS 4 blank
+        LD HL,TVC_LOADING_SCREEN
+        LD DE,8000H
+        LD B,3CH               ; 256-byte chunks
+TVC_SHOW_LOADING_SCREEN_CHUNK:
+        PUSH BC
+        LD A,(TVC_OLD_MAPPER)
+        OR 20H                 ; page 2: U2
+        OUT (02H),A
+        PUSH DE
+        LD DE,TVC_LOADING_SCREEN_BUFFER
+        LD BC,0100H
+        LDIR
+        POP DE
+        PUSH HL
+        LD A,(TVC_OLD_MAPPER)
+        AND 0DFH               ; page 2: VID0
+        OUT (02H),A
+        LD HL,TVC_LOADING_SCREEN_BUFFER
+        LD BC,0100H
+        LDIR
+        POP HL
+        POP BC
+        DJNZ TVC_SHOW_LOADING_SCREEN_CHUNK
+        LD A,01H
+        OUT (70H),A
+        LD A,50H
+        OUT (71H),A            ; R1: 80 displayed bytes
+        LD A,02H
+        OUT (70H),A
+        LD A,53H
+        OUT (71H),A            ; R2: sync after a 3-character front porch
+        LD A,(0B13H)
+        AND 0FCH
+        OR 02H
+        LD (0B13H),A
+        OUT (06H),A            ; 16-colour mode, preserve sound/control bits
         RET
 
 ; Hold the completed loading screen for approximately two seconds. Each pass
