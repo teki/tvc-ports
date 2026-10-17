@@ -17,7 +17,7 @@ from graphics import (
     LARGE_LOW_SIZE,
     extract_main_font,
 )
-from cpc_graphics import build_native_graphics, read_cpc_scenario
+from cpc_graphics import build_native_graphics, cpc_loading_screen, read_cpc_scenario
 from rtvc import (
     parse_rtvc_toml,
     read_single_segment,
@@ -42,6 +42,7 @@ TVC_FONT_TOML = WORK_DIR / "lasersqd_tvc_font.toml"
 TVC_HIDDEN_VIDEO_TOML = WORK_DIR / "lasersqd_tvc_hidden_video.toml"
 
 FIRST_BLOCK_ADDR = 0x7530
+LOADING_SCREEN_ADDR = 0x7F00   # TVC_LOADING_SCREEN in lasersqd_ls_7530_tvc.asm
 SECOND_BLOCK_ADDR = 0x5E28
 FIRST_BLOCK_DISK_NAME = "LS1.CAS"
 SECOND_BLOCK_DISK_NAME = "LS2.CAS"
@@ -92,10 +93,15 @@ def build_first_block(first_block_toml, first_block_bin):
         if end > len(block):
             block.extend([0x00] * (end - len(block)))
         block[offset:end] = bytes(segment["bytes"])
+    picture_offset = LOADING_SCREEN_ADDR - FIRST_BLOCK_ADDR
+    if len(block) > picture_offset:
+        raise ValueError(f"first-stage code overlaps the loading screen at {LOADING_SCREEN_ADDR:04X}H")
+    block.extend([0x00] * (picture_offset - len(block)))
+    block.extend(cpc_loading_screen(source_cdt()))
     first_block_bin.write_bytes(block)
     write_single_segment(
         first_block_toml,
-        "src/lasersqd_ls_7530.asm + src/lasersqd_ls_7530_tvc.asm",
+        "src/lasersqd_ls_7530.asm + src/lasersqd_ls_7530_tvc.asm + CPC loading screen",
         FIRST_BLOCK_ADDR,
         block,
     )
@@ -202,10 +208,8 @@ def loader_support_addresses():
     source_base = symbols["TVC_SUPPORT_IMAGE"]
     names = (
         "TVC_MAIN_ENTRY",
-        "TVC_JOYSTICK",
         "TVC_KEY_SCAN",
-        "TVC_CONTROLS_SCREEN_CLEAR",
-        "TVC_CONTROLS_SELECTED",
+        "TVC_CONTROLS_SKIP",
         "TVC_TEAM_SETUP_CLEAR",
         "TVC_PLACEMENT_SCREEN_CLEAR",
         "TVC_MOVEMENT_SCREEN_CLEAR",

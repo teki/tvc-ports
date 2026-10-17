@@ -60,11 +60,9 @@ runtime loading.
 
 ## Focused Regression Checks
 
-- **Palette:** `(PRESS 1 OR 2)` and the control-selection screen must use
-  bright cyan for Spectrum ink 4 without changing color after the key press.
-  The following screen clear must apply bright green and retain the normal-game
-  palette on later clears. Re-entering control selection must select cyan
-  again. Unsupported visible inks must remain visible.
+- **Palette:** the scenario menu uses profile 0; the skipped `B0ADH` control
+  selection selects profile 1 for the following clears. Unsupported visible
+  inks must remain visible.
 - **Team/armour palette:** from `lsq-lvlsel.rtvcsnap.zip`, press `1`. The
   `9D55H` team-setup clear must select black/green/cyan/yellow. Spectrum green,
   cyan, and yellow must remain distinct; Spectrum white may use bright cyan.
@@ -102,9 +100,12 @@ runtime loading.
   and the installed support image at `21BCH-284DH` must not be modified by
   drawing.
 - **Gameplay input:** verify `Q`, `A`, `O`, `P`, and Space through the
-  store/tactical control path, not only in menus. Control-selection options
-  1-3 must use the TVC joystick (row 8: fire, arrows; Space is also fire) with the same
-  fire/up/down/right/left action bits; option 4 remains keyboard.
+  store/tactical control path, not only in menus. The TVC joystick (row 8:
+  fire and arrows) must work at the same time with the same
+  fire/up/down/right/left action bits. No `CONTROLS ?` screen may appear after
+  scenario selection. The game-options menu must list `1: SAVE GAME`,
+  `2: LOAD GAME`, and `3: VERIFY GAME`, and keys 1-3 must reach `B21EH`,
+  `B1C3H`, and `B22DH`.
 - **Aiming directions:** P moves right, O left, Q up, A down. Check single-pixel
   movement through four- and eight-pixel boundaries. The corrected plotter
   passed 21 controlled calls in `lsqd-aim.rtvcsnap.zip`, checking coordinates,
@@ -126,8 +127,8 @@ runtime loading.
   also match all 64 screen bytes and restore mapper shadow `0003H` to `B0H`.
   Reapplying an unchanged palette must skip the 1,295,276-cycle table rebuild.
 - **CRTC paper height:** from the start of the loader, CRTC R6 must be `30H`,
-  producing 48 four-raster rows (192 active lines). The title, scenario, and
-  control-selection screens must render cleanly; frame timing, start address,
+  producing 48 four-raster rows (192 active lines). The title and scenario
+  screens must render cleanly; frame timing, start address,
   and cursor IRQ settings remain unchanged.
 - **Support placement:** the loader support source and resident destination
   both occupy `21BCH-281BH`. Its `LDIR` is in place, the 1,632-byte image must
@@ -173,6 +174,16 @@ runtime loading.
   fresh scenario-menu snapshot, restored all `49DFH` bytes with `B15BH=00H`,
   then continued with joystick fire (Space) to a correctly drawn tactical map;
   `B0C7H` remains the default joystick method after such a load.
+
+## Combined Keyboard and Joystick
+
+On 2026-10-17 a headless real-disk boot (`boot12dos.rtvcsnap.zip`, DSK in A
+and B, `load "*"` injected) chose scenario 1. Execution went from `B0ADH`
+straight to the `A211H` players menu. On the `9D55H` armour screen, the
+`B0DCH` dispatch result was sampled while each key was held: Q and Up cleared
+bit 1, A and Down bit 2, P and Right bit 3, O and Left bit 4, and Space and Tab
+(joystick fire) bit 0, all with method `00H`. The renumbered game-options menu
+was checked only as bytes in `LS2.CAS`; it still needs an in-game run.
 
 ## Draw-timing Probe
 

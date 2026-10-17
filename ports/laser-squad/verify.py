@@ -34,14 +34,14 @@ from rtvc import parse_rtvc_toml, run_tool
 
 
 EXPECTED_PATCHED_CAS = {
-    "LOADER.CAS": ("lasersqd_loader.cas", "3f4e274397ca6bf3547cd721569349d88229f5303a90555dbb2bdbb9ace5a03e"),
-    "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "ed0fc35f04f9d8355e64cb774bfec5c67a1eacac4ad42de704c5c39ef0b83ddc"),
-    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "3c1949d703ddf75b008d00e7a3e1377df828fd2c0836f0bc8dd15c7722a3b360"),
+    "LOADER.CAS": ("lasersqd_loader.cas", "6642fa6a911a090314d54789fe9f275074292f75558c1baa0ffd9f16c154e5a9"),
+    "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "2f3166800b6d5028d19a368a7addcb61ea636abaa6f426cd457f3a9f02a196ee"),
+    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "eb6b6609ae9b64ee1e3010da6dbd04001833f95e9fb8969c22d656736b8c0596"),
 }
 
 EXPECTED_PATCHED_SIZES = {
-    "LOADER.CAS": 3921,
-    "LS1.CAS": 2330,
+    "LOADER.CAS": 3944,
+    "LS1.CAS": 18016,
     "LS2.CAS": 22665,
 }
 
@@ -284,15 +284,12 @@ def verify():
             "TVC_FIRE_SCREEN_EXIT"
         ):
             raise ValueError("unit-information and firing exits must share restoration")
-        joystick = expected_jump("TVC_JOYSTICK")
-        if lscode_call(0xB0E8) != joystick:
-            raise ValueError("LS2.CAS Sinclair control is not hooked to the TVC joystick")
-        if lscode_call(0xB0FD) != joystick:
-            raise ValueError("LS2.CAS Kempston control is not hooked to the TVC joystick")
-        if lscode_call(0xB117) != joystick:
-            raise ValueError("LS2.CAS cursor control is not hooked to the TVC joystick")
-        if lscode_call(0xB136) != expected_jump("TVC_GAME_KEYS"):
-            raise ValueError("LS2.CAS keyboard control is not hooked")
+        game_keys = expected_jump("TVC_GAME_KEYS")
+        for addr in (0xB0E8, 0xB0FD, 0xB117, 0xB136):
+            if lscode_call(addr) != game_keys:
+                raise ValueError(f"LS2.CAS control method at {addr:04X}H is not hooked")
+        if lscode_call(0xB0AD) != expected_jump("TVC_CONTROLS_SKIP"):
+            raise ValueError("LS2.CAS controls selector is not skipped")
         for addr, expected in EXPECTED_SOUND_PATCHES.items():
             offset = addr - 0x5E28
             if bytes(lscode_cas.payload[offset:offset + len(expected)]) != expected:

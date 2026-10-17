@@ -61,6 +61,7 @@
         EX DE,HL
 TVC_SUPPORT_COPY_DIRECTION:
         LDDR
+        CALL TVC_END_LOADING_SCREEN_RUN
         CALL 5E28H
 
 LOADER_DONE:
@@ -300,48 +301,36 @@ TVC_MAIN_ENTRY:
         LD SP,4000H             ; 140H clear below the native low table
         JP 0B1C3H
 
-; Sinclair, Kempston, and Protek/AGF/cursor all return the same active-low
-; action byte: bit 0 fire, bit 1 up, bit 2 down, bit 3 right, bit 4 left.
-; Map those three control methods to the TVC joystick on keyboard row 8. The
-; built-in keyboard joystick has no fire contact, so Space (row 7, C5) is also
-; fire, as it is for the keyboard control method.
-TVC_JOYSTICK:
-        LD E,0FFH
-        LD A,(0B11H)
-        AND F0H
-        OR 07H
-        OUT (03H),A
-        IN A,(58H)             ; row 7: Space
-        BIT 5,A
-        JR NZ,TVC_JOYSTICK_ROW8
-        RES 0,E
-TVC_JOYSTICK_ROW8:
-        LD A,(0B11H)
-        AND F0H
-        OR 08H
-        OUT (03H),A
-        IN A,(58H)             ; row 8: fire/up/down/right/left
-        BIT 3,A                 ; external joystick fire
-        JR NZ,TVC_JOYSTICK_UP
-        RES 0,E
-TVC_JOYSTICK_UP:
-        BIT 1,A                 ; Up
-        JR NZ,TVC_JOYSTICK_DOWN
-        RES 1,E
-TVC_JOYSTICK_DOWN:
-        BIT 2,A                 ; Down
-        JR NZ,TVC_JOYSTICK_RIGHT
-        RES 2,E
-TVC_JOYSTICK_RIGHT:
-        BIT 5,A                 ; Right
-        JR NZ,TVC_JOYSTICK_LEFT
-        RES 3,E
-TVC_JOYSTICK_LEFT:
-        BIT 6,A                 ; Left
-        JR NZ,TVC_JOYSTICK_DONE
-        RES 4,E
-TVC_JOYSTICK_DONE:
-        LD A,E
+; LS1 leaves the CPC loading screen up during the LSCODE load in 16-colour
+; mode with an 80-byte line (lasersqd_ls_7530_tvc.asm). Blank the displayed
+; 12 KiB, then restore the normal R1, R2, and GRAPHICS 4 before the game. It lives in
+; the support image because the loader prefix has no room before the font.
+TVC_END_LOADING_SCREEN:
+TVC_END_LOADING_SCREEN_RUN EQU TVC_SUPPORT_RUN+TVC_END_LOADING_SCREEN-TVC_SUPPORT_IMAGE
+        LD A,(0003H)
+        PUSH AF
+        AND 0DFH                ; map VID0 into page 2
+        OUT (02H),A
+        LD HL,8000H
+        LD DE,8001H
+        LD BC,2FFFH
+        LD (HL),00H
+        LDIR
+        POP AF
+        OUT (02H),A
+        LD A,01H
+        OUT (70H),A
+        LD A,40H
+        OUT (71H),A             ; R1: 64 displayed bytes
+        LD A,02H
+        OUT (70H),A
+        LD A,4BH
+        OUT (71H),A             ; R2: firmware sync position 75
+        LD A,(0B13H)
+        AND 0FCH
+        OR 01H
+        LD (0B13H),A
+        OUT (06H),A             ; GRAPHICS 4, preserve sound/control bits
         RET
 
 ; Replacement for Spectrum ROM KEY-SCAN at 028EH. Return the original Spectrum
@@ -413,24 +402,12 @@ TVC_KEY_SCAN_6:
         LD E,03H
         RET
 
-; B0ADH originally calls the common screen clear before drawing the control
-; selector. Select its cyan palette profile first, then tail-call the original
-; clear entry so its return still goes directly to B0B0H.
-TVC_CONTROLS_SCREEN_CLEAR:
-        XOR A
-        LD (TVC_PALETTE_ID_RUN),A
-        JP 602CH
-
-; B0C3H originally stores the selected control method and returns. Preserve
-; that state and A, but select the normal-game green profile for the next
-; screen clear. Deferring the hardware write avoids recoloring the control
-; screen between the key press and its replacement.
-TVC_CONTROLS_SELECTED:
-        LD (0B0C7H),A
-        PUSH AF
+; B0ADH originally draws the CONTROLS ? selector. Keyboard and joystick are
+; read together, so the selector is skipped: keep the original 00H method and
+; select the normal-game green profile for the next screen clear.
+TVC_CONTROLS_SKIP:
         LD A,01H
         LD (TVC_PALETTE_ID_RUN),A
-        POP AF
         RET
 
 ; The team/armour setup routine begins at 9D55H with a common screen clear.
@@ -559,10 +536,12 @@ TVC_STORE_ATTRIBUTE_AND_REDRAW:
         INC HL
         RET
 
-; Replacement for the selected keyboard-control handler at B136H. Preserve
-; its active-low action byte: bit 0 Space, bit 1 Q, bit 2 A, bit 3 P, bit 4 O.
-; The original body reads Spectrum rows FDH, FBH, DFH, and 7FH from port FEH;
-; translate only those five keys to their TVC matrix positions.
+; Replacement for all four control-method handlers (B0E8H, B0FDH, B117H, and
+; B136H). Preserve their active-low action byte: bit 0 fire, bit 1 up, bit 2
+; down, bit 3 right, bit 4 left. The keyboard handler reads Space, Q, A, P,
+; and O from Spectrum rows FDH, FBH, DFH, and 7FH; the Spectrum joysticks
+; return the same bits. Read those five keys and the TVC joystick on keyboard
+; row 8 together, so no control method needs to be selected.
 TVC_GAME_KEYS:
 TVC_GAME_KEYS_RUN EQU TVC_SUPPORT_RUN+TVC_GAME_KEYS-TVC_SUPPORT_IMAGE
         LD E,0FFH
@@ -607,8 +586,34 @@ TVC_GAME_KEYS_SPACE:
         OUT (03H),A
         IN A,(58H)             ; row 7: Space at column 5
         BIT 5,A
-        JR NZ,TVC_GAME_KEYS_DONE
+        JR NZ,TVC_GAME_KEYS_JOYSTICK
         RES 0,E
+
+TVC_GAME_KEYS_JOYSTICK:
+        LD A,(0B11H)
+        AND F0H
+        OR 08H
+        OUT (03H),A
+        IN A,(58H)             ; row 8: fire/up/down/right/left
+        BIT 3,A                 ; external joystick fire
+        JR NZ,TVC_GAME_KEYS_UP
+        RES 0,E
+TVC_GAME_KEYS_UP:
+        BIT 1,A                 ; Up
+        JR NZ,TVC_GAME_KEYS_DOWN
+        RES 1,E
+TVC_GAME_KEYS_DOWN:
+        BIT 2,A                 ; Down
+        JR NZ,TVC_GAME_KEYS_RIGHT
+        RES 2,E
+TVC_GAME_KEYS_RIGHT:
+        BIT 5,A                 ; Right
+        JR NZ,TVC_GAME_KEYS_LEFT
+        RES 3,E
+TVC_GAME_KEYS_LEFT:
+        BIT 6,A                 ; Left
+        JR NZ,TVC_GAME_KEYS_DONE
+        RES 4,E
 
 TVC_GAME_KEYS_DONE:
         LD BC,7FFEH            ; match the original handler's return state
@@ -740,7 +745,7 @@ TVC_PALETTES_RUN EQU TVC_SUPPORT_RUN+TVC_PALETTES-TVC_SUPPORT_IMAGE
 
 TVC_PALETTE_ID:
 TVC_PALETTE_ID_RUN EQU TVC_SUPPORT_RUN+TVC_PALETTE_ID-TVC_SUPPORT_IMAGE
-        DB 00H                 ; start with the control-screen profile
+        DB 00H                 ; start with the scenario-menu profile
 TVC_ATTRIBUTE_TABLE_PALETTE:
 TVC_ATTRIBUTE_TABLE_PALETTE_RUN EQU TVC_SUPPORT_RUN+TVC_ATTRIBUTE_TABLE_PALETTE-TVC_SUPPORT_IMAGE
         DB 0FFH                ; B239H still holds the original font

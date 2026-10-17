@@ -18,53 +18,54 @@ TVC_SPEAKER_ON  EQU 0BDH
         CALL %TVC_MOVEMENT_COMPLETE%
         NOP
 
-        ; Control methods 1-3 are Spectrum joysticks that share one action
-        ; byte. Read the TVC joystick instead. Method 4 stays keyboard.
+        ; Keyboard and TVC joystick are read together, so every control method
+        ; uses the same handler and the CONTROLS ? selector is never shown.
         ORG 0B0E8H
-        JP %TVC_JOYSTICK%      ; Sinclair -> TVC joystick
+        JP %TVC_GAME_KEYS%     ; Sinclair joystick
 
         ORG 0B0FDH
-        JP %TVC_JOYSTICK%      ; Kempston -> TVC joystick
+        JP %TVC_GAME_KEYS%     ; Kempston joystick
 
         ORG 0B117H
-        JP %TVC_JOYSTICK%      ; Protek/AGF/cursor -> TVC joystick
+        JP %TVC_GAME_KEYS%     ; Protek/AGF/cursor
 
         ORG 0B136H
-        JP %TVC_GAME_KEYS%     ; Q/A/O/P/Space gameplay controls
+        JP %TVC_GAME_KEYS%     ; keyboard
 
-        ; The CONTROLS ? menu offers only Joystick and Keyboard. Two options
-        ; are accepted (B0B5H loads the count into 5DF6H), and method 1 is
-        ; routed to the keyboard handler at B136H.
-        ORG 0B0BBH
-        DB 02H                 ; two selectable options
+        ; B0ADH draws CONTROLS ? and stores the method. It is called at start-up
+        ; from 5E4CH and by option 1 of the B1F7H game-options menu.
+        ORG 0B0ADH
+        JP %TVC_CONTROLS_SKIP% ; select normal-game profile and return
 
-        ORG 0B0E2H
-        DB 36H,0B1H            ; method 1 -> keyboard handler
+        ; Drop CHANGE CONTROLS from the game-options menu: three options, with
+        ; keys 1-3 dispatching to save, load, and verify (originally keys 2-4).
+        ORG 0B205H
+        DB 03H                 ; LD A,03H: option count
 
-        ; Message 69H (0ABB6H, tokens from 0ABC1H): "1: JOYSTICK" / "2: KEYBOARD". The original
-        ; stream was 9CH 9DH / 9EH 9DH / 9FH / 0A0H; keep its length and pad
-        ; with spaces.
-        ORG 0ABC1H
-        DB 9CH,2FH,9EH,20H,20H,20H,20H,20H,20H
+        ORG 0B20EH
+        DB 01H                 ; CP 01H: save
 
-        ; Token 9CH (message 10AH) and token 9EH (message 10CH), same length.
-        ORG 0AFA3H
-        DB 31H,3AH,20H,4AH,4FH,59H,53H,54H,49H,43H,4BH       ; "1: JOYSTICK"
+        ORG 0B212H
+        DB 02H                 ; CP 02H: load
 
-        ORG 0AFB8H
-        DB 32H,3AH,20H,4BH,45H,59H,42H,4FH,41H,52H,44H       ; "2: KEYBOARD"
+        ORG 0B216H
+        DB 03H                 ; CP 03H: verify
+
+        ; Dictionary word A9H (0B071H) keeps its 58-byte length; each line is
+        ; padded to the original 18-character width.
+        ; "1: SAVE GAME/2: LOAD GAME/3: VERIFY GAME"
+        ORG 0B071H
+        DB 31H,3AH,20H,53H,41H,56H,45H,20H,47H,41H,4DH,45H
+        DB 20H,20H,20H,20H,20H,20H,2FH,32H,3AH,20H,4CH,4FH
+        DB 41H,44H,20H,47H,41H,4DH,45H,20H,20H,20H,20H,20H
+        DB 20H,2FH,33H,3AH,20H,56H,45H,52H,49H,46H,59H,20H
+        DB 47H,41H,4DH,45H,20H,20H,20H,20H,20H,20H
 
         ORG 6A74H
         CALL %TVC_KEY_SCAN%    ; replace release-loop Spectrum ROM KEY-SCAN
 
         ORG 0A290H
         CALL %TVC_KEY_SCAN%    ; replace Spectrum ROM KEY-SCAN at 028EH
-
-        ORG 0B0ADH
-        CALL %TVC_CONTROLS_SCREEN_CLEAR% ; select cyan profile, then clear
-
-        ORG 0B0C3H
-        CALL %TVC_CONTROLS_SELECTED% ; store method, select normal-game profile
 
         ORG 9D55H
         CALL %TVC_TEAM_SETUP_CLEAR% ; select team palette before its clear

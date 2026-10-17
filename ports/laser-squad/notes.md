@@ -214,19 +214,27 @@ An end-to-end TVC debugger trace reached these original routines in order:
 5. `B0C8H` — input-device dispatch.
 
 At the first input dispatch, `B0C7H` is zero, selecting control method 1 at
-`B0E8H`. The `CONTROLS ?` menu offers only Joystick and Keyboard. The port
-patches the option count at `B0BBH` to 2, rewrites message `69H` (`ABC0H`) and
-the texts of tokens `9CH`/`9EH` (`AFA3H`, `AFB8H`) in place to "1: JOYSTICK" and
-"2: KEYBOARD", and points dispatch-table entry 1 (`B0E2H`) at the keyboard
-handler `B136H`; methods 0 and 1 are therefore the only values the menu stores.
-The first three Spectrum joystick readers
-all produce the same active-low action byte (fire, up, down, right, left in
-bits 0-4). Their entries at `B0E8H`, `B0FDH`, and `B117H` now jump to one TVC
-joystick scan of keyboard row 8 (Fire, Up, Down, Right, Left). The built-in
-keyboard joystick has no fire contact (only an external stick provides row 8
-C3), so the scan also treats Space (row 7, C5) as fire, as in the keyboard
-control method. Row 9 (the other external port) is not read. Numeric menus do
-not use this path.
+`B0E8H`. All four Spectrum control methods (Sinclair, Kempston,
+Protek/AGF/cursor, and keyboard) produce the same active-low action byte
+(fire, up, down, right, left in bits 0-4). The port reads the keyboard and the
+TVC joystick together, so all four handler entries (`B0E8H`, `B0FDH`, `B117H`,
+and `B136H`) jump to one TVC scanner: Space, Q, A, P, and O as described below,
+plus keyboard row 8 (Fire, Up, Down, Right, Left). The built-in keyboard
+joystick has no fire contact (only an external stick provides row 8 C3), so
+Space is the fire key there. Row 9 (the other external port) is not read.
+Numeric menus do not use this path.
+
+With no method to choose, the `CONTROLS ?` screen at `B0ADH` is skipped: its
+entry jumps to a support routine that only selects the normal-game palette
+profile and returns, leaving `B0C7H` at `00H`. Both callers are affected: the
+start-up path at `5E4CH` and option 1 of the `B1F7H` game-options menu. That
+menu now offers three options. Its count at `B205H` is 3, the dispatch compares
+at `B20EH`, `B212H`, and `B216H` become 1, 2, and 3 (save, load, verify), and
+dictionary word `A9H` at `B071H` is rewritten in place, at its original 58-byte
+length, to "1: SAVE GAME/2: LOAD GAME/3: VERIFY GAME". Each line is padded with
+spaces to the original 18-character width. The original `CALL B0ADH` fallback
+at `B219H` is now unreachable. The message and token data of the original
+`CONTROLS ?` screen are left unpatched.
 
 The scenario-selection path calls Spectrum ROM `KEY-SCAN` (`028EH`) at
 `6A74H` while waiting for key release and again at `A290H` while accepting the
@@ -238,13 +246,12 @@ before the translated selection scan. Holding TVC key `1` for several 50 Hz
 samples advanced the second module from its numeric wait in an end-to-end
 debugger run.
 
-The store and tactical UI use control method 4 when `B0C7H` contains `03H`.
-Its handler at `B136H` does not call Spectrum ROM: it reads Spectrum keyboard
-rows directly through port `FEH` and returns an active-low action byte with
-Space, Q, A, P, and O in bits 0-4 respectively. The TVC overlay now redirects
-that handler to a page-0 scanner for TVC row/column positions `7/5`, `2/6`,
-`4/6`, `3/6`, and `3/2`, preserving the original action-bit interface for the
-unchanged game logic.
+The original keyboard control method 4 (`B0C7H` = `03H`) handler at `B136H`
+does not call Spectrum ROM: it reads Spectrum keyboard rows directly through
+port `FEH` and returns an active-low action byte with Space, Q, A, P, and O in
+bits 0-4 respectively. The shared TVC scanner reads those keys at TVC
+row/column positions `7/5`, `2/6`, `4/6`, `3/6`, and `3/2`, preserving the
+original action-bit interface for the unchanged game logic.
 
 The same page-0 image replaces only the hardware-specific bodies of the
 original `602DH` screen clear, `6072H` normal glyph renderer, `64F7H`
@@ -340,11 +347,10 @@ and `E8DFH` source glyphs before setting the original `B15BH` success flag.
 The original verify mode 2 is still pending.
 
 The control method at `B0C7H` lies in `LSCODE`, outside the saved payload.
-A saved game loaded straight after boot therefore keeps the default `00H`
-(Sinclair), which the port maps to the TVC joystick: "PRESS FIRE TO CONTINUE"
-waits for joystick fire (Space, or the external-stick fire contact), and the
-keyboard control method is selected with option 2. The original Spectrum game
-behaves the same, waiting for Sinclair fire (`0`).
+A saved game loaded straight after boot therefore keeps the default `00H`.
+Because every method uses the combined scanner, "PRESS FIRE TO CONTINUE"
+accepts Space or the external-stick fire contact. The original Spectrum game
+waits for Sinclair fire (`0`) here.
 
 A TVC 1.2 VT-DOS GUI run from `lsq-menu.rtvcsnap.zip` created `SAVE.CAS` and
 the saved payload matched the pre-save `B621H-FFFFH` memory byte-for-byte.
@@ -654,7 +660,7 @@ recombination.
 
 The later main-game compatibility renderer selects its GRAPHICS 4 colors from
 a table of four-byte palette profiles. Profile 0 is black, bright cyan, yellow,
-and red for the control-selection screen; profile 1 is black, bright green,
+and red for the scenario menu; profile 1 is black, bright green,
 yellow, and red for subsequent setup screens; profile 2 is black, bright
 green, bright cyan, and yellow for team/armour setup; profile 3 is black,
 grey, bright cyan, and yellow for deployment; profile 4 is black,
@@ -664,11 +670,8 @@ black, dim white, yellow, and bright cyan for firing. The common clear routine
 applies the currently selected profile to ports `60H-63H`, so additional
 game-phase palettes can be added without duplicating the hardware writes.
 
-The `B0ADH` control-screen entry selects profile 0 before its clear. At the
-shared `B0C3H` exit, a narrow compatibility call preserves and stores the
-selected method and selects profile 1 without immediately changing the visible
-screen. The next screen clear applies bright green, avoiding both the
-control-screen recolor and the next screen reverting to cyan.
+The skipped `B0ADH` control-screen entry selects profile 1 without changing
+the visible screen, so the next screen clear applies the normal-game palette.
 
 Each palette profile also has an eight-entry Spectrum-ink-to-slot map. Profile
 2 keeps source green, cyan, and yellow distinct and deliberately maps Spectrum
@@ -1201,3 +1204,27 @@ because native-only collision recovery relies on that distinction. This
 audit validates the drawing/collision boundary and projectile-trail caller;
 it is not an exhaustive playthrough of every weapon, scenario, or damage
 branch. No further functional change was required by these checks.
+
+### CPC loading screen (2026-10-17)
+
+With explicit approval, LS1 shows the Amstrad CPC loading picture instead of
+running the original `7623H` title script, which stays in the block unused.
+The picture is Side A's 16 KiB flag-`FFH` block (stored reversed, mode 0,
+160 x 200); its pens are the 16 firmware colours after the 27-byte
+firmware-to-hardware table in the flag-`16H` loader block.
+`cpc_graphics.cpc_loading_screen` maps them to TVC colours by eye (pastel
+yellow and bright yellow both become bright yellow, pink bright magenta).
+
+The TVC shows it in 16-colour mode with CRTC `R1=80` (all 160 pixels) and
+`R2=83`: 80 displayed characters, a 3-character front porch, the 8-character
+shaped sync, and 9 characters of back porch, which is close to PAL's 12 us
+blanking. `R6` stays 48, so the picture fills VID0 `0000H-3BFFH` and leaves
+the hidden code at `3C00H`; source lines 0-2 (top of the moon) and 195-199
+(ground) are dropped. With 80-byte lines each byte's address is computed from
+the VRAM wiring (`MA0-5`, `RA0-1`, `MA6-11`). rtvc's 76-character aperture
+crops two characters at each edge; a real TV's overscan may crop more.
+
+The picture is appended to LS1 at `7F00H-BAFFH` and copied through a U1
+buffer at `5B00H`, alternating page 2 between U2 and VID0. It stays up while
+LSCODE loads; the support-image routine `TVC_END_LOADING_SCREEN` then blanks
+the paper and restores `R1=64`, `R2=75`, and GRAPHICS 4 before `5E28H`.

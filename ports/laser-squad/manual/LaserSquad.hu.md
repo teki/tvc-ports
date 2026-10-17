@@ -61,8 +61,6 @@ Ez lemezes átirat, ezért floppy meghajtóval felszerelt TVC szükséges hozzá
 
 A játék mentése a kazetta helyett a lemezre történik.
 
-> **Fontos:** ha a főmenüből induláskor mentett játékot töltesz be, akkor a joystick lesz az aktív vezérlő, amíg át nem állítod a vezérlést. TVC-n ez nem okozhat gondot, mert a gépnek beépített joystickja van.
-
 ## Használat
 
 ### Billentyűk (vagy joystick)

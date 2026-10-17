@@ -61,8 +61,6 @@ This is a disk conversion, so it requires a TVC with a floppy disk drive.
 
 Saving a game writes to the disk instead of the cassette.
 
-> **Important:** if a saved game is loaded from the main menu at start-up, the joystick is the active controller until the controls are changed.
-
 ## Instructions
 
 ### Keys (or joystick)
