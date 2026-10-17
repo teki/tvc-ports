@@ -16,6 +16,9 @@ Read the repository [port-game skill](../../.agents/skills/port-game/SKILL.md),
 - Approved exception: map tiles, sprites, icons, and palettes come from the
   Amstrad CPC release (see the CPC section in `notes.md`). Both CPC tape
   sides are required sources, downloaded and verified by `prepare.py`.
+  Scenarios with no CPC release borrow the tiles and palette of the CPC
+  scenario sharing the most glyphs; their other glyphs are converted from
+  the Spectrum (approved 2026-10-17; see Expansion scenarios in `notes.md`).
 - Preserve the disk file names and multi-load stage-selection behavior.
 - Do not commit `build/`, `dist/`, or diagnostic snapshots.
 

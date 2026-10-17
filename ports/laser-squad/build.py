@@ -10,21 +10,26 @@ PORT_ROOT = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = PORT_ROOT.parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from media import read_tap_block_data, read_tvc_cas, write_tvc_cas
+from media import read_tap_block_data, read_tvc_cas, read_z80_memory, write_tvc_cas
 from graphics import (
     FONT_NATIVE_SIZE,
     LARGE_HIGH_SIZE,
     LARGE_LOW_SIZE,
     extract_main_font,
 )
-from cpc_graphics import build_native_graphics, cpc_loading_screen, read_cpc_scenario
+from cpc_graphics import (
+    build_native_graphics,
+    cpc_loading_screen,
+    derive_cpc_scenario,
+    read_cpc_scenario,
+)
 from rtvc import (
     parse_rtvc_toml,
     read_single_segment,
     run_tool,
     write_single_segment,
 )
-from prepare import prepare as prepare_sources, source_cdt
+from prepare import fan_snapshots, prepare as prepare_sources, source_cdt
 
 
 SRC_DIR = PORT_ROOT / "src"
@@ -47,19 +52,61 @@ SECOND_BLOCK_ADDR = 0x5E28
 FIRST_BLOCK_DISK_NAME = "LS1.CAS"
 SECOND_BLOCK_DISK_NAME = "LS2.CAS"
 TVC_SUPPORT_ADDR = 0x21BC
-MULTILOAD_BLOCKS = {
-    "L64": 6,
-    "L65": 7,
-    "L66": 8,
-    "L68": 9,
+EXPANSION_MENU_ADDR = 0xB621
+EXPANSION_MENU_SIZE = 0xC000 - 0xB621  # TVC_LOAD_PAYLOAD reads B621H-BFFFH
+SCENARIO_PAYLOAD_SIZE = 0x49DF
+SCENARIO_PAYLOAD_ADDR = 0xB621
+# Scenario block ID: (LASERSQD.TAP block, CPC tape block flag or None).
+# IDs 64H-66H are the base scenarios; 68H and up are the expansions the
+# EXP.CAS menu offers, the first four of them the official Expansion Kits.
+# Scenarios without CPC media borrow the CPC tiles of the scenario that shares
+# the most glyphs (cpc_graphics.derive_cpc_scenario).
+# The disk files are L<ID>.CAS and G<ID>.CAS with the ID in hex.
+TAP_SCENARIOS = {
+    0x64: (6, 0x64),
+    0x65: (7, 0x65),
+    0x66: (8, 0x66),
+    0x68: (9, 0x68),     # The Cyber Hordes
+    0x69: (10, 0x69),    # Paradise Valley
+    0x6A: (11, None),    # The Stardrive; no CPC Kit 2 dump
+    0x6B: (12, None),    # Laser Platoon
 }
-# Gxx name: (Spectrum TAP block, scenario block flag shared with the CPC tape)
-NATIVE_GRAPHICS_BLOCKS = {
-    "G64": (6, 0x64),
-    "G65": (7, 0x65),
-    "G66": (8, 0x66),
-    "G68": (9, 0x68),
-}
+
+
+def scenario_payloads():
+    """Return {block ID: (49DFH payload, CPC scenario block or None)}."""
+    source_tap = SOURCES_DIR / "LASERSQD.TAP"
+    cpc_tapes = source_cdt()
+    scenarios = {}
+    for scenario_id, (block_index, flag) in TAP_SCENARIOS.items():
+        cpc = read_cpc_scenario(cpc_tapes, flag) if flag is not None else None
+        scenarios[scenario_id] = (read_tap_block_data(source_tap, block_index), cpc)
+    for scenario_id, _title, snapshot in fan_snapshots():
+        memory = read_z80_memory(snapshot)
+        scenarios[scenario_id] = (memory[SCENARIO_PAYLOAD_ADDR:], None)
+    return scenarios
+
+
+def build_expansion_menu(support_addresses):
+    """Assemble EXP.CAS, padded to the B621H-BFFFH read that loads it."""
+    menu_toml = WORK_DIR / "lasersqd_expansion_menu.toml"
+    run(
+        "rtvc-asm",
+        [
+            "--origin", "B621H", str(SRC_DIR / "lasersqd_expansion_menu.asm"),
+            "-d", f"TVC_KEY_SCAN={support_addresses['TVC_KEY_SCAN']:04X}H",
+            "-o", str(menu_toml),
+        ],
+    )
+    segment = parse_rtvc_toml(menu_toml)["segments"]
+    if len(segment) != 1 or segment[0]["addr"] != EXPANSION_MENU_ADDR:
+        raise ValueError("expansion menu must be one segment at B621H")
+    menu = bytes(segment[0]["bytes"])
+    if len(menu) > EXPANSION_MENU_SIZE:
+        raise ValueError("expansion menu exceeds B621H-BFFFH")
+    cas_path = WORK_DIR / "exp.cas"
+    write_tvc_cas(cas_path, menu + bytes(EXPANSION_MENU_SIZE - len(menu)))
+    return cas_path
 
 
 def run(name, args):
@@ -333,34 +380,43 @@ def build(build_dir, out_dir):
     )
     write_tvc_cas(FIRST_BLOCK_CAS, first_block_bin.read_bytes())
     write_tvc_cas(SECOND_BLOCK_CAS, second_block_bin.read_bytes())
-    multiload_cas = {}
-    for block_name, block_index in MULTILOAD_BLOCKS.items():
-        payload = read_tap_block_data(SOURCES_DIR / "LASERSQD.TAP", block_index)
-        if len(payload) != 0x49DF:
-            raise ValueError(f"unexpected {block_name} payload size {len(payload):04X}H")
-        disk_name = f"{block_name}.CAS"
-        cas_path = WORK_DIR / disk_name.lower()
-        write_tvc_cas(cas_path, payload)
-        multiload_cas[disk_name] = cas_path
-    native_graphics_cas = {}
-    cpc_tapes = source_cdt()
-    for block_name, (block_index, flag) in NATIVE_GRAPHICS_BLOCKS.items():
-        scenario = read_tap_block_data(SOURCES_DIR / "LASERSQD.TAP", block_index)
-        cpc = read_cpc_scenario(cpc_tapes, flag)
-        print(f"{block_name}: {'CPC' if cpc else 'Spectrum fallback'} tiles")
-        low, high = build_native_graphics(scenario, cpc)
+    scenario_cas = {}
+    scenarios = scenario_payloads()
+    donors = {
+        scenario_id: (payload, cpc)
+        for scenario_id, (payload, cpc) in scenarios.items() if cpc is not None
+    }
+    for scenario_id, (payload, cpc) in scenarios.items():
+        if len(payload) != SCENARIO_PAYLOAD_SIZE:
+            raise ValueError(
+                f"unexpected {scenario_id:02X}H payload size {len(payload):04X}H"
+            )
+        payload_name = f"L{scenario_id:02X}.CAS"
+        payload_path = WORK_DIR / payload_name.lower()
+        write_tvc_cas(payload_path, payload)
+        scenario_cas[payload_name] = payload_path
+
+        graphics_name = f"G{scenario_id:02X}.CAS"
+        derived_units = None
+        if cpc is None:
+            cpc, derived_units, donor, converted = derive_cpc_scenario(payload, donors)
+            print(f"{graphics_name}: CPC tiles of {donor:02X}H, "
+                  f"{converted} converted from the Spectrum")
+        else:
+            print(f"{graphics_name}: CPC tiles")
+        low, high = build_native_graphics(payload, cpc, derived_units)
         if len(low) != LARGE_LOW_SIZE or len(high) != LARGE_HIGH_SIZE:
-            raise ValueError(f"unexpected {block_name} native graphics split")
-        disk_name = f"{block_name}.CAS"
-        cas_path = WORK_DIR / disk_name.lower()
-        write_tvc_cas(cas_path, low + high)
-        native_graphics_cas[disk_name] = cas_path
+            raise ValueError(f"unexpected {graphics_name} native graphics split")
+        graphics_path = WORK_DIR / graphics_name.lower()
+        write_tvc_cas(graphics_path, low + high)
+        scenario_cas[graphics_name] = graphics_path
+    scenario_cas["EXP.CAS"] = build_expansion_menu(loader_support_addresses())
     if second_block_bin.stat().st_size != second_block_size:
         raise ValueError("patched LSCODE size changed")
 
     if DISK.exists():
         DISK.unlink()
-    run("rtvc-dsk", ["new", str(DISK)])
+    run("rtvc-dsk", ["new720", str(DISK)])
     run(
         "rtvc-dsk",
         ["put", f"{DISK}:LOADER.CAS", str(LOADER_CAS)],
@@ -373,12 +429,7 @@ def build(build_dir, out_dir):
         "rtvc-dsk",
         ["put", f"{DISK}:{SECOND_BLOCK_DISK_NAME}", str(SECOND_BLOCK_CAS)],
     )
-    for disk_name, cas_path in multiload_cas.items():
-        run(
-            "rtvc-dsk",
-            ["put", f"{DISK}:{disk_name}", str(cas_path)],
-        )
-    for disk_name, cas_path in native_graphics_cas.items():
+    for disk_name, cas_path in scenario_cas.items():
         run(
             "rtvc-dsk",
             ["put", f"{DISK}:{disk_name}", str(cas_path)],

@@ -33,6 +33,53 @@ name = "Laser_Squad__ENGLISH__Side_B.cdt"
 path = "sources/Laser_Squad__ENGLISH__Side_B.cdt"
 sha256 = "ae4f939efaed76ed4393e8f22abeebf08d83fe98506152cc7cc4aba7028b3320"
 
+# Fan-made expansion scenarios, archived as .z80 snapshots taken at the menu
+# right after the scenario block loaded. B621H-FFFFH of each snapshot is that
+# unchanged 49DFH-byte block. Scenarios 8-14 of the same archive use a
+# modified Russian engine and are not included.
+
+[[fan_snapshots]]
+id = 0x6C
+title = "DEAD CITY"
+url = "https://k1.spdns.de/Vintage/Sinclair/Software/ZX%20Spectrum%20Software/Games/L/Laser%20Squad%20(Blade)/15%20Dead%20City.z80"
+path = "sources/15_Dead_City.z80"
+sha256 = "f96bcc3a000105124325ac91882a747be434a1ad827d7f619e7e57281a1f42ba"
+
+[[fan_snapshots]]
+id = 0x6D
+title = "SABOTEURS"
+url = "https://k1.spdns.de/Vintage/Sinclair/Software/ZX%20Spectrum%20Software/Games/L/Laser%20Squad%20(Blade)/16%20Saboteurs.z80"
+path = "sources/16_Saboteurs.z80"
+sha256 = "0f42d3cb18696839e68f26e84bb042670e1e97c217891ed509fc8fde9a8b9143"
+
+[[fan_snapshots]]
+id = 0x6E
+title = "THE MELTER SQUAD"
+url = "https://k1.spdns.de/Vintage/Sinclair/Software/ZX%20Spectrum%20Software/Games/L/Laser%20Squad%20(Blade)/17%20The%20Melter%20Squad.z80"
+path = "sources/17_The_Melter_Squad.z80"
+sha256 = "0659ef8301b6cb5a6faa9816008445d4ab0fb97bee5f68c20c3138d3563ffa41"
+
+[[fan_snapshots]]
+id = 0x6F
+title = "THE ASSASSINS 2"
+url = "https://k1.spdns.de/Vintage/Sinclair/Software/ZX%20Spectrum%20Software/Games/L/Laser%20Squad%20(Blade)/18%20The%20Assasins%202.z80"
+path = "sources/18_The_Assasins_2.z80"
+sha256 = "875d4645ab927867667985937763889153bf83c0db5f6ba74cdaf59a70643a4f"
+
+[[fan_snapshots]]
+id = 0x70
+title = "HOSTILE TAKEOVER"
+url = "https://k1.spdns.de/Vintage/Sinclair/Software/ZX%20Spectrum%20Software/Games/L/Laser%20Squad%20(Blade)/19%20Hostile%20Takeover.z80"
+path = "sources/19_Hostile_Takeover.z80"
+sha256 = "da7416fc2d381a30c8a4697a639be1aa1d57bcf2854a059497b9a06f818cf73e"
+
+[[fan_snapshots]]
+id = 0x71
+title = "RETURN TO THE MOONBASE"
+url = "https://k1.spdns.de/Vintage/Sinclair/Software/ZX%20Spectrum%20Software/Games/L/Laser%20Squad%20(Blade)/20%20Return%20To%20The%20Moonbase.z80"
+path = "sources/20_Return_To_The_Moonbase.z80"
+sha256 = "f0ccaeae4fcaeb54f34b8a04d33a38f14bb485aab0ddebecf921a04f85ecdc72"
+
 [commands]
 prepare = "python3 prepare.py"
 build = "python3 build.py"

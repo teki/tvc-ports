@@ -40,6 +40,30 @@ def _write_atomic(path: Path, data: bytes):
     temporary.replace(path)
 
 
+def ensure_download(*, url: str, path: Path, sha256: str) -> Path:
+    """Download a file if needed and verify its SHA-256."""
+    if path.is_file():
+        verify_sha256(path, sha256)
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    request = Request(url, headers={"User-Agent": "tvc-ports/1.0"})
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            with urlopen(request) as response:
+                shutil.copyfileobj(response, output)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        verify_sha256(temporary, sha256)
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return path
+
+
 def ensure_zip_member(
     *,
     url: str,
@@ -56,27 +80,7 @@ def ensure_zip_member(
             verify_sha256(archive_path, archive_sha256)
         return output_path
 
-    archive_path.parent.mkdir(parents=True, exist_ok=True)
-    if not archive_path.is_file():
-        request = Request(url, headers={"User-Agent": "tvc-ports/1.0"})
-        with tempfile.NamedTemporaryFile(
-            dir=archive_path.parent, delete=False
-        ) as output:
-            temporary = Path(output.name)
-            try:
-                with urlopen(request) as response:
-                    shutil.copyfileobj(response, output)
-            except BaseException:
-                temporary.unlink(missing_ok=True)
-                raise
-        try:
-            verify_sha256(temporary, archive_sha256)
-            temporary.replace(archive_path)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
-    else:
-        verify_sha256(archive_path, archive_sha256)
+    ensure_download(url=url, path=archive_path, sha256=archive_sha256)
 
     with ZipFile(archive_path) as archive:
         try:
@@ -125,6 +129,67 @@ def read_tap_block_data(path: Path, index: int) -> bytes:
     except IndexError as error:
         raise ValueError(f"TAP block {index} not found") from error
     return block[1:-1]
+
+
+def _z80_unpack(data: bytes, size: int | None = None) -> bytes:
+    """Expand the .z80 ED ED count value run-length encoding."""
+    out = bytearray()
+    index = 0
+    while index < len(data) and (size is None or len(out) < size):
+        if data[index : index + 2] == b"\xED\xED" and index + 3 < len(data):
+            out += bytes([data[index + 3]]) * data[index + 2]
+            index += 4
+        else:
+            out.append(data[index])
+            index += 1
+    if size is not None and len(out) != size:
+        raise ValueError("truncated .z80 memory block")
+    return bytes(out)
+
+
+def read_z80_memory(path: Path) -> bytes:
+    """Return the 64K CPU view of a .z80 snapshot; the ROM area is zeroed.
+
+    Supports version 1 (48K) and versions 2-3 (48K or 128K). For 128K
+    snapshots, C000H shows the RAM bank selected by the saved port 7FFDH.
+    """
+    data = path.read_bytes()
+    if len(data) < 30:
+        raise ValueError(f"{path.name} is too short for a .z80 snapshot")
+    if int.from_bytes(data[6:8], "little"):
+        body = data[30:]
+        if data[12] & 0x20:
+            end = body.find(b"\x00\xED\xED\x00")
+            body = _z80_unpack(body[: end if end >= 0 else len(body)], 0xC000)
+        if len(body) < 0xC000:
+            raise ValueError(f"{path.name} has a truncated 48K memory image")
+        return bytes(0x4000) + body[:0xC000]
+
+    header_size = int.from_bytes(data[30:32], "little")
+    hardware = data[34]
+    is_128k = hardware in ((3, 4) if header_size == 23 else (4, 5, 6))
+    pages = {}
+    offset = 32 + header_size
+    while offset < len(data):
+        if offset + 3 > len(data):
+            raise ValueError(f"{path.name} has a truncated page header")
+        length = int.from_bytes(data[offset : offset + 2], "little")
+        page = data[offset + 2]
+        offset += 3
+        if length == 0xFFFF:
+            pages[page] = data[offset : offset + 0x4000]
+            offset += 0x4000
+        else:
+            pages[page] = _z80_unpack(data[offset : offset + length], 0x4000)
+            offset += length
+    if is_128k:
+        order = (5 + 3, 2 + 3, (data[35] & 0x07) + 3)
+    else:
+        order = (8, 4, 5)
+    try:
+        return bytes(0x4000) + b"".join(pages[page] for page in order)
+    except KeyError as error:
+        raise ValueError(f"{path.name} lacks memory page {error}") from error
 
 
 @dataclass(frozen=True)

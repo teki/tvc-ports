@@ -13,7 +13,7 @@ PORT_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = PORT_ROOT.parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from media import ensure_zip_member, sha256_file
+from media import ensure_download, ensure_zip_member, sha256_file
 from rtvc import run_tool
 
 
@@ -57,10 +57,32 @@ def source_cdt() -> list[Path]:
     ]
 
 
+def fan_snapshots() -> list[tuple[int, str, Path]]:
+    """Download if needed and return verified fan scenario snapshots.
+
+    Each entry is (scenario block ID, menu title, snapshot path).
+    """
+    with (PORT_ROOT / "port.toml").open("rb") as source:
+        entries = tomllib.load(source)["fan_snapshots"]
+    return [
+        (
+            entry["id"],
+            entry["title"],
+            ensure_download(
+                url=entry["url"],
+                path=PORT_ROOT / entry["path"],
+                sha256=entry["sha256"],
+            ),
+        )
+        for entry in entries
+    ]
+
+
 def prepare(build_dir: Path):
     config = source_config()
     source_tap = acquire_source()
     source_cdt()
+    fan_snapshots()
     prepared_dir = build_dir / "prepared"
     prepared_dir.mkdir(parents=True, exist_ok=True)
     generated = prepared_dir / "LASERSQD.TAP.toml"

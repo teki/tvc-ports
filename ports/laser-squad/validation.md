@@ -97,7 +97,7 @@ runtime loading.
   selection call must advance.
 - **Interrupt/drawing:** allow the shopping screen to draw with interrupts
   active. Coordinates must remain in range, the stack must stay below `4000H`,
-  and the installed support image at `21BCH-284DH` must not be modified by
+  and the installed support image at `21BCH-2851H` must not be modified by
   drawing.
 - **Gameplay input:** verify `Q`, `A`, `O`, `P`, and Space through the
   store/tactical control path, not only in menus. The TVC joystick (row 8:
@@ -364,3 +364,31 @@ unchanged; re-run the probe with Space held to confirm `FEH`.
 
 Option 4 remains the keyboard handler. Interactive play with a host joystick or
 arrow keys plus Tab is a manual regression.
+
+## Expansion Scenarios
+
+On 2026-10-17, headless real-disk boots (`boot12dos.rtvcsnap.zip`, the 720K
+DSK in A and B, `load "*"` injected) checked:
+
+- Scenario menu key 5 drew the `WHICH EXPANSION ?` list with all ten entries.
+- Each key 1-9 and 0 loaded its scenario and reached `HOW MANY PLAYERS ?`.
+  `B621H-FFFFH` then matched `L68`-`L71` byte for byte, and `5480H` held the
+  Gxx palette (CPC pens; `6AH-71H` use their donor's).
+- Laser Platoon (with its four `FFH` descriptors), Dead City, The Melter
+  Squad, Return to the Moonbase, The Stardrive, and Hostile Takeover reached
+  deployment with the map drawn.
+- Base scenarios 1-3 still loaded byte-exact with their CPC palettes.
+- A `SAVE.CAS` whose header byte 14 is `70H`, loaded through scenario-menu
+  option 4, restored the payload with `B15BH=00H` and loaded the `2880H`
+  tiles exactly from `G70`.
+
+- X on the expansion menu returned to the scenario menu with `B15BH=01H`;
+  5 then 3 still loaded The Stardrive byte-exact.
+- An `E65FH` `612AH` redraw harness, run on a Stardrive deployment snapshot
+  with the rebuilt support, took 286,036 cycles, down from 1,029,396 with
+  the earlier all-live `G6A` lookups.
+
+Not yet exercised: saving from an expansion in play, and playing any expansion
+past deployment.
+- With the borrowed CPC tiles, all eight derived scenarios (`6AH-71H`)
+  reached deployment with their maps drawn in the donor palettes.

@@ -249,7 +249,7 @@ TVC_SAVE_HEADER:
         DW 49DFH              ; original payload length
         DB 00H                 ; no autorun
         DS 9,00H               ; remaining application-header fields
-        DB 00H                 ; port use: scenario ID (64H-68H) for Gxx
+        DB 00H                 ; port use: scenario ID (64H-71H) for Gxx
         DB 00H
 
 TVC_SUPPORT_RUN EQU 21BCH
@@ -623,7 +623,22 @@ TVC_GAME_KEYS_DONE:
 
 ; Replacement for B15CH mode 1 scenario IDs. TVC_SAVELOAD already rejected
 ; save/verify and ID 67H; A and B both hold the selected block ID.
+; ID 68H is the original EXPANSION option, which on tape loaded whichever
+; expansion block came next. EXP.CAS, read into the B621H-BFFFH half of the
+; payload area, asks which one and returns its ID 68H-71H, or 00H for X; the
+; failure flag then makes B1C3H redraw the scenario menu.
 TVC_MULTILOAD:
+        CP 68H
+        JR NZ,TVC_MULTILOAD_ID
+        LD DE,TVC_EXPANSION_NAME_RUN
+        LD HL,0000H             ; no U3 half
+        CALL TVC_LOAD_PAYLOAD_RUN
+        OR A
+        JP NZ,TVC_MULTILOAD_FAIL_RUN
+        CALL 0B621H
+        OR A                    ; 00H: X, back to the scenario menu
+        JP Z,TVC_MULTILOAD_FAIL_RUN
+TVC_MULTILOAD_ID:
         LD (TVC_SCENARIO_ID_RUN),A
         CALL TVC_SCENARIO_NAMES_RUN
         JP NZ,TVC_MULTILOAD_FAIL_RUN
@@ -637,28 +652,49 @@ TVC_MULTILOAD:
         LD (0B15BH),A           ; original success flag
         RET
 
-; Input A = scenario block ID 64H, 65H, 66H, or 68H. Output Z with
-; DE = Lxx payload name and HL = Gxx graphics name; NZ for any other ID.
-; Both name lists are four-byte entries in that order.
+; Input A = scenario block ID 64H-66H or 68H-71H. Output Z with
+; DE = Lxx payload name and HL = Gxx graphics name, xx being the ID in hex;
+; NZ for any other ID.
 TVC_SCENARIO_NAMES:
 TVC_SCENARIO_NAMES_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_NAMES-TVC_SUPPORT_IMAGE
-        SUB 64H
-        CP 03H
-        JR C,TVC_SCENARIO_NAMES_FOUND
-        CP 04H
-        RET NZ
-        DEC A                   ; 68H follows 66H
-TVC_SCENARIO_NAMES_FOUND:
-        ADD A,A
-        ADD A,A
+        CP 67H                  ; saved game
+        JR Z,TVC_SCENARIO_NAMES_BAD
+        CP 64H
+        JR C,TVC_SCENARIO_NAMES_BAD
+        CP 72H
+        JR NC,TVC_SCENARIO_NAMES_BAD
         LD C,A
-        LD B,00H
-        LD HL,TVC_BLOCK_64_NAME_RUN
-        ADD HL,BC
-        EX DE,HL
-        LD HL,TVC_GRAPHICS_64_NAME_RUN
-        ADD HL,BC
+        RRCA
+        RRCA
+        RRCA
+        RRCA
+        LD HL,TVC_BLOCK_NAME_RUN+2
+        CALL TVC_SCENARIO_NAME_DIGIT_RUN
+        LD A,C
+        CALL TVC_SCENARIO_NAME_DIGIT_RUN
+        LD DE,TVC_BLOCK_NAME_RUN
+        LD HL,TVC_GRAPHICS_NAME_RUN
         XOR A
+        RET
+TVC_SCENARIO_NAMES_BAD:
+        OR A                    ; every rejected ID is nonzero
+        RET
+
+; Store the hex digit for the low nibble of A at (HL) in both names.
+TVC_SCENARIO_NAME_DIGIT:
+TVC_SCENARIO_NAME_DIGIT_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_NAME_DIGIT-TVC_SUPPORT_IMAGE
+        AND 0FH
+        ADD A,90H
+        DAA
+        ADC A,40H
+        DAA
+        LD (HL),A
+        LD DE,TVC_GRAPHICS_NAME_RUN-TVC_BLOCK_NAME_RUN
+        PUSH HL
+        ADD HL,DE
+        LD (HL),A
+        POP HL
+        INC HL
         RET
 
 ; Load the pre-coloured Gxx tile file for scenario ID A. Output A follows
@@ -691,30 +727,15 @@ TVC_MULTILOAD_FAIL_RUN EQU TVC_SUPPORT_RUN+TVC_MULTILOAD_FAIL-TVC_SUPPORT_IMAGE
         LD (0B15BH),A
         RET
 
-TVC_BLOCK_64_NAME:
-TVC_BLOCK_64_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_BLOCK_64_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"L64"
-TVC_BLOCK_65_NAME:
-TVC_BLOCK_65_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_BLOCK_65_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"L65"
-TVC_BLOCK_66_NAME:
-TVC_BLOCK_66_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_BLOCK_66_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"L66"
-TVC_BLOCK_68_NAME:
-TVC_BLOCK_68_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_BLOCK_68_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"L68"
-TVC_GRAPHICS_64_NAME:
-TVC_GRAPHICS_64_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_GRAPHICS_64_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"G64"
-TVC_GRAPHICS_65_NAME:
-TVC_GRAPHICS_65_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_GRAPHICS_65_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"G65"
-TVC_GRAPHICS_66_NAME:
-TVC_GRAPHICS_66_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_GRAPHICS_66_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"G66"
-TVC_GRAPHICS_68_NAME:
-TVC_GRAPHICS_68_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_GRAPHICS_68_NAME-TVC_SUPPORT_IMAGE
-        DB 3,"G68"
+TVC_BLOCK_NAME:
+TVC_BLOCK_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_BLOCK_NAME-TVC_SUPPORT_IMAGE
+        DB 3,"L00"              ; digits filled in by TVC_SCENARIO_NAMES
+TVC_GRAPHICS_NAME:
+TVC_GRAPHICS_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_GRAPHICS_NAME-TVC_SUPPORT_IMAGE
+        DB 3,"G00"
+TVC_EXPANSION_NAME:
+TVC_EXPANSION_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_EXPANSION_NAME-TVC_SUPPORT_IMAGE
+        DB 3,"EXP"
 TVC_SCENARIO_ID:
 TVC_SCENARIO_ID_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_ID-TVC_SUPPORT_IMAGE
         DB 00H                 ; last loaded scenario block ID, saved in SAVE.CAS
@@ -1477,8 +1498,14 @@ TVC_RECOLOR_NEW_ATTRIBUTE_RUN EQU TVC_SUPPORT_RUN+TVC_RECOLOR_NEW_ATTRIBUTE-TVC_
 ; below BFFFH. The U3 half is staged at 2880H. A scenario load replaces that
 ; area from Gxx immediately; a saved-game load rebuilds it from E8DFH.
 ; Input DE is the length-prefixed filename. Output A matches LOAD_BLOCK.
+; TVC_LOAD_PAYLOAD takes HL = C000H for the whole payload, or 0000H to stop
+; after B621H-BFFFH (EXP.CAS).
 TVC_LOAD_GAME_PAYLOAD:
 TVC_LOAD_GAME_PAYLOAD_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_GAME_PAYLOAD-TVC_SUPPORT_IMAGE
+        LD HL,0C000H
+TVC_LOAD_PAYLOAD:
+TVC_LOAD_PAYLOAD_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_PAYLOAD-TVC_SUPPORT_IMAGE
+        LD (TVC_LOAD_PAYLOAD_U3_RUN),HL
         LD A,0B0H               ; U0, U1, U2, U3
         LD (0003H),A
         OUT (02H),A
@@ -1501,8 +1528,11 @@ TVC_LOAD_GAME_PAYLOAD_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_GAME_PAYLOAD-TVC_SUPPORT_
         OR A
         JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
 
-        LD DE,0C000H
+        LD DE,(TVC_LOAD_PAYLOAD_U3_RUN)
 TVC_LOAD_GAME_PAYLOAD_CHUNK:
+        LD A,D                  ; zero: past FFFFH, or no U3 half requested
+        OR E
+        JR Z,TVC_LOAD_GAME_PAYLOAD_CLOSE
         PUSH DE
         LD BC,1000H
         LD DE,TVC_LARGE_NATIVE_LOW_RUN
@@ -1516,9 +1546,7 @@ TVC_LOAD_GAME_PAYLOAD_CHUNK:
         LD HL,TVC_LARGE_NATIVE_LOW_RUN
         LD BC,1000H
         LDIR
-        LD A,D
-        OR E
-        JR NZ,TVC_LOAD_GAME_PAYLOAD_CHUNK
+        JR TVC_LOAD_GAME_PAYLOAD_CHUNK
 
 TVC_LOAD_GAME_PAYLOAD_CLOSE:
         PUSH AF
@@ -1528,6 +1556,10 @@ TVC_LOAD_GAME_PAYLOAD_CLOSE:
         POP AF
         OR A
         RET
+
+TVC_LOAD_PAYLOAD_U3:
+TVC_LOAD_PAYLOAD_U3_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_PAYLOAD_U3-TVC_SUPPORT_IMAGE
+        DW 0000H
 
 TVC_READ_OPEN_BLOCK:
 TVC_READ_OPEN_BLOCK_RUN EQU TVC_SUPPORT_RUN+TVC_READ_OPEN_BLOCK-TVC_SUPPORT_IMAGE

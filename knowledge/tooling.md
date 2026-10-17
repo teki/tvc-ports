@@ -7,7 +7,8 @@ Repository scripts require Python 3.11 or newer. Read TOML with the
 standard-library `tomllib`.
 
 The flat `tools/media.py` module holds proven format-level operations shared by
-ports: verified ZIP-member acquisition, TAP block parsing, TVC CAS
+ports: verified ZIP-member and plain-file acquisition, TAP block parsing,
+`.z80` snapshot memory reading (versions 1-3, 48K and 128K), TVC CAS
 creation/parsing, and SHA-256 calculation. Game-specific block selection,
 patches, transport splitting, and disk layout remain in each port.
 

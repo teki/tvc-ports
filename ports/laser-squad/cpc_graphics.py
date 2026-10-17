@@ -28,6 +28,9 @@ LOW_TILES = LARGE_LOW_SIZE // TILE_SIZE          # 89 tiles at 2880H
 MAX_TILES = 171                                 # CPC table size
 TEMP_DESCRIPTOR_ADDR = 0xE65F
 TEMP_DESCRIPTOR_COUNT = 160
+# 6D10H rewrites the glyph of E65FH descriptor (5D26H), the current unit,
+# which A2B3H numbers 8CH-9FH. The other E65FH entries never change.
+UNIT_DESCRIPTORS = range(0x8C, 0xA0)
 
 # Lookup pages in the high native range (4000H-57FFH). Tiles 89-170 end at
 # 547FH; each page is indexed by the low byte only.
@@ -345,8 +348,16 @@ def cpc_palette(cpc: bytes) -> bytes:
     return tvc_palette(cpc[start:start + 3])
 
 
-def cpc_tile_set(scenario: bytes, cpc: bytes) -> tuple[list[bytes], bytes, bytes, bytes]:
-    """Use the CPC tiles and lookup columns for one scenario."""
+def cpc_tile_set(
+    scenario: bytes, cpc: bytes, derived_units: bytes | None = None,
+) -> tuple[list[bytes], bytes, bytes, bytes]:
+    """Use the CPC tiles and lookup columns for one scenario.
+
+    derived_units marks a block from derive_cpc_scenario and gives its unit
+    table. Unit sprites without a CPC match then stay on the raw converter,
+    which colours them with their live team attribute, instead of borrowing
+    the closest CPC soldier.
+    """
     def cpc_bytes(address: int, size: int) -> bytes:
         start = address - CPC_SCENARIO_ADDR
         return cpc[start:start + size]
@@ -364,7 +375,7 @@ def cpc_tile_set(scenario: bytes, cpc: bytes) -> tuple[list[bytes], bytes, bytes
     spectrum_map = [glyph for _, glyph in _descriptors(
         scenario, LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT)]
     same = sum(1 for a, b in zip(spectrum_map, map_column) if a == b)
-    if same < LARGE_GLYPH_COUNT * 3 // 4:
+    if derived_units is None and same < LARGE_GLYPH_COUNT * 3 // 4:
         raise ValueError("CPC scenario does not match the Spectrum descriptors")
 
     temp_glyphs = [glyph for _, glyph in _descriptors(
@@ -375,7 +386,18 @@ def cpc_tile_set(scenario: bytes, cpc: bytes) -> tuple[list[bytes], bytes, bytes
         if tile < MAX_TILES
     ]
     units = _unit_table(scenario)
-    cpc_units = _cpc_unit_table(cpc, units)
+    if derived_units is None:
+        cpc_units = _cpc_unit_table(cpc, units)
+    else:
+        cpc_units = derived_units
+        unit_slots = set(range(LARGE_GLYPH_COUNT + UNIT_DESCRIPTORS.start,
+                               LARGE_GLYPH_COUNT + UNIT_DESCRIPTORS.stop))
+        pairs = [
+            (glyph, tile)
+            for index, (glyph, tile) in enumerate(
+                zip(spectrum_map + temp_glyphs, map_column + temp_cpc))
+            if tile < MAX_TILES and index not in unit_slots
+        ]
     masks = [_native_mask(tile) for tile in tiles]
     unit_pairs = {}
     for row in range(0, len(units), 8):
@@ -390,7 +412,20 @@ def cpc_tile_set(scenario: bytes, cpc: bytes) -> tuple[list[bytes], bytes, bytes
         )
         if row_pairs and distance <= UNIT_ROW_LIMIT * len(row_pairs):
             unit_pairs.update(row_pairs)
-    glyph_map = _glyph_map(scenario, tiles, pairs, unit_pairs, set(units))
+    glyph_map = _glyph_map(
+        scenario, tiles, pairs, unit_pairs,
+        set(units) if derived_units is None else set(unit_pairs),
+    )
+    if derived_units is not None:
+        glyph_map = bytes(
+            RAW_GLYPH if glyph in units and glyph not in unit_pairs
+            and value not in (0, RAW_GLYPH) else value
+            for glyph, value in enumerate(glyph_map)
+        )
+        temp_cpc = bytes(
+            USE_GLYPH if index in UNIT_DESCRIPTORS else tile
+            for index, tile in enumerate(temp_cpc)
+        )
     # Entries past the CPC table (scenario 2's 171) follow the glyph map. In
     # E65FH, 6D10H also rewrites unit glyphs at run time: an entry whose static
     # CPC tile is what its glyph maps to follows those writes.
@@ -404,17 +439,179 @@ def cpc_tile_set(scenario: bytes, cpc: bytes) -> tuple[list[bytes], bytes, bytes
     return tiles, map_column, temp_column, glyph_map
 
 
+def _donor_tiles(scenario: bytes, cpc: bytes):
+    """Return CPC tiles keyed by Spectrum bitmap: (exact, loose, units).
+
+    exact maps (bitmap, attribute) and loose maps bitmap alone from the
+    descriptor columns; units maps bitmap from validated unit table rows.
+    """
+    def cpc_bytes(address: int, size: int) -> bytes:
+        start = address - CPC_SCENARIO_ADDR
+        return cpc[start:start + size]
+
+    exact: dict[tuple[bytes, int], int] = {}
+    loose: dict[bytes, dict[int, int]] = {}
+    columns = (
+        (LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT,
+         cpc_bytes(CPC_MAP_COLUMN_ADDR, LARGE_GLYPH_COUNT), ()),
+        (TEMP_DESCRIPTOR_ADDR, TEMP_DESCRIPTOR_COUNT,
+         _fill_door_tiles(scenario, cpc_bytes(CPC_TEMP_COLUMN_ADDR, TEMP_DESCRIPTOR_COUNT)),
+         UNIT_DESCRIPTORS),
+    )
+    for address, count, column, skipped in columns:
+        for index, ((attribute, glyph), tile) in enumerate(
+                zip(_descriptors(scenario, address, count), column)):
+            if index in skipped or not 0 < tile < MAX_TILES or glyph >= LARGE_GLYPH_COUNT:
+                continue
+            bitmap = _spectrum_glyph(scenario, glyph)
+            if not any(bitmap):
+                continue
+            exact.setdefault((bitmap, attribute), tile)
+            counts = loose.setdefault(bitmap, {})
+            counts[tile] = counts.get(tile, 0) + 1
+
+    tiles = [bytes(TILE_SIZE)] + [
+        cpc_bytes(CPC_TILE_ADDR + tile * TILE_SIZE, TILE_SIZE)
+        for tile in range(1, MAX_TILES)
+    ]
+    masks = [_native_mask(tile) for tile in tiles]
+    table = _unit_table(scenario)
+    cpc_units = _cpc_unit_table(cpc, table)
+    units: dict[bytes, int] = {}
+    for row in range(0, len(table), 8):
+        row_pairs = [
+            (glyph, tile)
+            for glyph, tile in zip(table[row:row + 8], cpc_units[row:row + 8])
+            if 0 < tile < MAX_TILES
+        ]
+        distance = sum(
+            _mask_distance(_spectrum_mask(_spectrum_glyph(scenario, glyph)), masks[tile])
+            for glyph, tile in row_pairs
+        )
+        if row_pairs and distance <= UNIT_ROW_LIMIT * len(row_pairs):
+            for glyph, tile in row_pairs:
+                units.setdefault(_spectrum_glyph(scenario, glyph), tile)
+    loose_best = {
+        bitmap: max(counts, key=lambda tile: (counts[tile], -tile))
+        for bitmap, counts in loose.items()
+    }
+    return exact, loose_best, units
+
+
+def derive_cpc_scenario(
+    scenario: bytes, donors: dict[int, tuple[bytes, bytes]],
+) -> tuple[bytes, bytes, int, int]:
+    """Build a CPC-style scenario block for a scenario with no CPC release.
+
+    The donor is the CPC scenario that shares the most glyph bitmaps. A
+    glyph drawn by a donor descriptor takes its CPC tile (same attribute
+    first); a unit glyph takes the donor's CPC soldier. Every other glyph is
+    converted from the Spectrum bitmap with the INK_SLOTS colours and placed
+    in a tile slot the scenario does not use, its own glyph number when free.
+    Returns (block, CPC unit table, donor ID, converted tile count).
+    """
+    def used_bitmaps(source: bytes) -> list[bytes]:
+        result = []
+        for address, count in ((LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT),
+                               (TEMP_DESCRIPTOR_ADDR, TEMP_DESCRIPTOR_COUNT)):
+            for _attribute, glyph in _descriptors(source, address, count):
+                if glyph < LARGE_GLYPH_COUNT and any(_spectrum_glyph(source, glyph)):
+                    result.append(_spectrum_glyph(source, glyph))
+        return result
+
+    wanted = set(used_bitmaps(scenario))
+    lookups = {
+        donor_id: _donor_tiles(donor, cpc) for donor_id, (donor, cpc) in donors.items()
+    }
+    donor_id = max(
+        lookups,
+        key=lambda key: (sum(bitmap in lookups[key][1] for bitmap in wanted), -key),
+    )
+    exact, loose, unit_tiles = lookups[donor_id]
+    donor_cpc = donors[donor_id][1]
+
+    new_tiles: dict[bytes, list[int]] = {}
+
+    def tile_for(attribute: int, glyph: int) -> int | tuple[bytes, int]:
+        if glyph >= LARGE_GLYPH_COUNT:
+            return 0
+        bitmap = _spectrum_glyph(scenario, glyph)
+        if not any(bitmap):
+            return 0
+        if (bitmap, attribute) in exact:
+            return exact[(bitmap, attribute)]
+        if bitmap in loose:
+            return loose[bitmap]
+        tile = _colorize(convert_large_glyph(bitmap), attribute)
+        if not any(tile):
+            return 0
+        new_tiles.setdefault(tile, []).append(glyph)
+        return tile, glyph
+
+    map_column = [
+        tile_for(attribute, glyph)
+        for attribute, glyph in _descriptors(scenario, LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT)
+    ]
+    temp_column = [
+        0 if index in UNIT_DESCRIPTORS else tile_for(attribute, glyph)
+        for index, (attribute, glyph) in enumerate(
+            _descriptors(scenario, TEMP_DESCRIPTOR_ADDR, TEMP_DESCRIPTOR_COUNT))
+    ]
+    units = bytes(
+        unit_tiles.get(_spectrum_glyph(scenario, glyph), 0)
+        for glyph in _unit_table(scenario)
+    )
+
+    used = {tile for tile in map_column + temp_column if isinstance(tile, int)}
+    used |= set(units)
+    free = [tile for tile in range(1, MAX_TILES) if tile not in used]
+    slots: dict[bytes, int] = {}
+    for tile, glyphs in new_tiles.items():
+        preferred = [glyph for glyph in glyphs if glyph in free]
+        slot = preferred[0] if preferred else (free[0] if free else None)
+        if slot is None:
+            raise ValueError("derived CPC scenario needs more than 171 tiles")
+        free.remove(slot)
+        slots[tile] = slot
+
+    def resolve(tile) -> int:
+        return slots[tile[0]] if isinstance(tile, tuple) else tile
+
+    block = bytearray(donor_cpc)
+
+    def put(address: int, data: bytes):
+        start = address - CPC_SCENARIO_ADDR
+        block[start:start + len(data)] = data
+
+    put(CPC_MAP_COLUMN_ADDR, bytes(resolve(tile) for tile in map_column))
+    put(CPC_TEMP_COLUMN_ADDR, bytes(resolve(tile) for tile in temp_column))
+    for tile, slot in slots.items():
+        put(CPC_TILE_ADDR + slot * TILE_SIZE, tile)
+    return bytes(block), units, donor_id, len(slots)
+
+
 def spectrum_tile_set(scenario: bytes) -> tuple[list[bytes], bytes, bytes, bytes]:
-    """Fixed-palette Spectrum tiles for scenarios without CPC media."""
+    """Fixed-palette Spectrum tiles for scenarios without CPC media.
+
+    E79FH and the fixed E65FH entries get pre-coloured tiles. The unit
+    entries, whose glyph 6D10H rewrites, and any entry left without a tile
+    slot use the raw converter, which colours the live glyph exactly.
+    """
     tiles = [bytes(TILE_SIZE)]
     index: dict[bytes, int] = {}
 
-    def tile_for(attribute: int, glyph: int) -> int:
+    def tile_for(attribute: int, glyph: int, full: int | None = None) -> int:
+        # Laser Platoon leaves descriptors 176, 177, 180, and 181 as FFH/FFH,
+        # past the 185-glyph source table; treat such entries as blank.
+        if glyph >= LARGE_GLYPH_COUNT:
+            return 0
         tile = _colorize(convert_large_glyph(_spectrum_glyph(scenario, glyph)), attribute)
         if not any(tile):
             return 0
         if tile not in index:
             if len(tiles) >= MAX_TILES:
+                if full is not None:
+                    return full
                 raise ValueError("Spectrum fallback needs more than 171 tiles")
             index[tile] = len(tiles)
             tiles.append(tile)
@@ -425,20 +622,28 @@ def spectrum_tile_set(scenario: bytes) -> tuple[list[bytes], bytes, bytes, bytes
         for attribute, glyph in _descriptors(
             scenario, LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT)
     )
-    temp_column = bytes([USE_GLYPH] * TEMP_DESCRIPTOR_COUNT)
+    temp_column = bytes(
+        USE_GLYPH if descriptor in UNIT_DESCRIPTORS
+        else tile_for(attribute, glyph, full=USE_GLYPH)
+        for descriptor, (attribute, glyph) in enumerate(_descriptors(
+            scenario, TEMP_DESCRIPTOR_ADDR, TEMP_DESCRIPTOR_COUNT))
+    )
     glyph_map = bytes([0] + [RAW_GLYPH] * 255)
     while len(tiles) < MAX_TILES:
         tiles.append(bytes(TILE_SIZE))
     return tiles, map_column, temp_column, glyph_map
 
 
-def build_native_graphics(scenario: bytes, cpc: bytes | None) -> tuple[bytes, bytes]:
+def build_native_graphics(
+    scenario: bytes, cpc: bytes | None, derived_units: bytes | None = None,
+) -> tuple[bytes, bytes]:
     """Return the U0 low and U1 high images loaded from one Gxx file."""
     if cpc is None:
         tiles, map_column, temp_column, glyph_map = spectrum_tile_set(scenario)
         palette = DEFAULT_PALETTE
     else:
-        tiles, map_column, temp_column, glyph_map = cpc_tile_set(scenario, cpc)
+        tiles, map_column, temp_column, glyph_map = cpc_tile_set(
+            scenario, cpc, derived_units)
         palette = cpc_palette(cpc)
     if len(tiles) != MAX_TILES or any(len(tile) != TILE_SIZE for tile in tiles):
         raise ValueError("unexpected tile table shape")

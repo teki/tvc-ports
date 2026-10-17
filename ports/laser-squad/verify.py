@@ -29,18 +29,18 @@ from graphics import (
     extract_main_font,
 )
 import cpc_graphics
-from media import read_tap_block_data, read_tvc_cas, sha256_file
+from media import read_tap_block_data, read_tvc_cas, read_z80_memory, sha256_file
 from rtvc import parse_rtvc_toml, run_tool
 
 
 EXPECTED_PATCHED_CAS = {
-    "LOADER.CAS": ("lasersqd_loader.cas", "6642fa6a911a090314d54789fe9f275074292f75558c1baa0ffd9f16c154e5a9"),
+    "LOADER.CAS": ("lasersqd_loader.cas", "5abcf718a52d7c96604eb21542301f250c36f6c6c319f1b30f3e9e50d2acf7ea"),
     "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "2f3166800b6d5028d19a368a7addcb61ea636abaa6f426cd457f3a9f02a196ee"),
-    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "0152960ee95eef325564a6136c2b1585f8dbbec5875869b74d178f9700bb47ac"),
+    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "12345a0219074c0f0c0055daf74c577f0b9f2060ef4f2effc3dd84e88106bce7"),
 }
 
 EXPECTED_PATCHED_SIZES = {
-    "LOADER.CAS": 3944,
+    "LOADER.CAS": 3988,
     "LS1.CAS": 18016,
     "LS2.CAS": 22665,
 }
@@ -69,6 +69,7 @@ EXPECTED_SCENARIO_PALETTES = {
     "G65": (bytes((0x5F, 0x46, 0x4B)), bytes((0x00, 0x41, 0x11, 0x55))),  # pastel blue, cyan, white
     "G66": (bytes((0x4E, 0x4C, 0x4A)), bytes((0x00, 0x14, 0x44, 0x54))),  # orange, bright red, bright yellow
     "G68": (bytes((0x4E, 0x5E, 0x4A)), bytes((0x00, 0x44, 0x14, 0x54))),  # orange, yellow, bright yellow
+    "G69": (bytes((0x4F, 0x5F, 0x4B)), bytes((0x00, 0x45, 0x41, 0x55))),  # pastel magenta, pastel blue, white
 }
 # E65FH door states whose CPC column is 0 but the Spectrum logic reaches:
 # scenario 1's sliding door closes from 95 to 44, drawn as the closed double
@@ -89,6 +90,8 @@ def reference_bitmap_byte(value):
 
 def reference_spectrum_tile(scenario, attribute, glyph):
     """Convert one Spectrum glyph to fixed-palette native bytes independently."""
+    if glyph >= LARGE_GLYPH_COUNT:
+        return bytes(64)        # unused descriptor past the glyph table
     source_start = LARGE_SOURCE_ADDR - SCENARIO_ADDR + glyph * 32
     source = scenario[source_start:source_start + 32]
     ink = EXPECTED_INK_PALETTE_MAPS[attribute & 7]
@@ -107,8 +110,12 @@ def reference_spectrum_tile(scenario, attribute, glyph):
     return bytes(output)
 
 
-def check_native_graphics(block_name, scenario, cpc, payload):
-    """Check a Gxx file against the CPC tape or the Spectrum source."""
+def check_native_graphics(block_name, scenario, cpc, payload, derived=None):
+    """Check a Gxx file against the CPC tape or the Spectrum source.
+
+    derived is (palette key, CPC unit table) for a block built by
+    derive_cpc_scenario; cpc is then that derived block.
+    """
     low = payload[:LARGE_LOW_SIZE]
     high = payload[LARGE_LOW_SIZE:]
 
@@ -139,8 +146,19 @@ def check_native_graphics(block_name, scenario, cpc, payload):
                 raise ValueError(
                     f"{block_name}.CAS descriptor {descriptor:02X}H differs"
                 )
-        if temp_column != bytes([0xFE] * 160) or glyph_map != bytes([0] + [0xFF] * 255):
-            raise ValueError(f"{block_name}.CAS fallback lookups are not raw")
+        for descriptor in range(160):
+            attribute, glyph = temp[descriptor * 2:descriptor * 2 + 2]
+            if descriptor in range(0x8C, 0xA0):
+                if temp_column[descriptor] != 0xFE:
+                    raise ValueError(
+                        f"{block_name}.CAS unit E65FH {descriptor:02X}H is not live"
+                    )
+            elif tile(temp_column[descriptor]) != reference_spectrum_tile(
+                scenario, attribute, glyph
+            ):
+                raise ValueError(f"{block_name}.CAS E65FH {descriptor:02X}H differs")
+        if glyph_map != bytes([0] + [0xFF] * 255):
+            raise ValueError(f"{block_name}.CAS fallback glyph map is not raw")
         if palette != EXPECTED_PALETTES:
             raise ValueError(f"{block_name}.CAS fallback palette differs")
         return "Spectrum"
@@ -148,13 +166,22 @@ def check_native_graphics(block_name, scenario, cpc, payload):
     def cpc_bytes(address, size):
         return cpc[address - 0x6369:address - 0x6369 + size]
 
-    expected_pens, expected_palette = EXPECTED_SCENARIO_PALETTES[block_name]
+    palette_key = derived[0] if derived else block_name
+    donor_tiles = derived[1] if derived else set()
+    expected_pens, expected_palette = EXPECTED_SCENARIO_PALETTES[palette_key]
     if cpc_bytes(0x644E, 3) != expected_pens:
         raise ValueError(f"{block_name} CPC pens differ from the recorded tape")
     if palette != expected_palette:
         raise ValueError(f"{block_name}.CAS palette differs from the CPC pens")
 
     door_column = bytearray(cpc_bytes(0x93FF, 160))
+    if derived:
+        for descriptor in range(0x8C, 0xA0):
+            if temp_column[descriptor] != 0xFE:
+                raise ValueError(
+                    f"{block_name}.CAS unit E65FH {descriptor:02X}H is not live"
+                )
+            door_column[descriptor] = 0xFE
     for descriptor, door_tile in EXPECTED_DOOR_TILES.get(block_name, {}).items():
         if door_column[descriptor] != 0:
             raise ValueError(f"{block_name} CPC E65FH {descriptor:02X}H is not blank")
@@ -166,6 +193,8 @@ def check_native_graphics(block_name, scenario, cpc, payload):
         for descriptor in range(count):
             value = column[descriptor]
             source = source_column[descriptor]
+            if source == 0xFE and name == "E65FH" and derived:
+                continue
             if value < 0xFE:
                 if value != source:
                     raise ValueError(f"{block_name}.CAS {name} {descriptor:02X}H differs")
@@ -180,15 +209,51 @@ def check_native_graphics(block_name, scenario, cpc, payload):
     for number in range(1, 171):
         if tile(number) != cpc_bytes(0x953F + number * 64, 64):
             raise ValueError(f"{block_name}.CAS tile {number} differs from the CPC tape")
+    if derived:
+        # Every descriptor tile is either the donor's CPC tile or the
+        # Spectrum glyph converted with the fixed ink slots.
+        for address, count, column in (
+            (LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT, map_column),
+            (0xE65F, 160, temp_column),
+        ):
+            start = address - SCENARIO_ADDR
+            for descriptor in range(count):
+                if address == 0xE65F and descriptor in range(0x8C, 0xA0):
+                    continue
+                attribute, glyph = scenario[start + descriptor * 2:start + descriptor * 2 + 2]
+                value = column[descriptor]
+                drawn = tile(value) if value < 0xFE else (
+                    tile(glyph_map[glyph]) if glyph_map[glyph] != 0xFF else None)
+                spectrum = reference_spectrum_tile(scenario, attribute, glyph)
+                if drawn is None or not any(spectrum) and any(drawn):
+                    raise ValueError(f"{block_name}.CAS {address:04X}H {descriptor:02X}H is unresolved")
+                if drawn == spectrum or not any(spectrum):
+                    continue
+                if drawn not in donor_tiles:
+                    raise ValueError(f"{block_name}.CAS {address:04X}H {descriptor:02X}H is neither CPC nor converted")
+        return f"CPC {palette_key} + converted"
     return "CPC"
 
 
-def expected_sizes():
+def scenario_sources():
+    """Return {block ID: (payload from the original media, source label)}."""
+    source_tap = PORT_ROOT / "sources" / "LASERSQD.TAP"
+    sources = {
+        scenario_id: (read_tap_block_data(source_tap, block_index), f"TAP block {block_index}")
+        for scenario_id, (block_index, _flag) in laser_build.TAP_SCENARIOS.items()
+    }
+    for scenario_id, _title, snapshot in laser_build.fan_snapshots():
+        payload = read_z80_memory(snapshot)[0xB621:]
+        sources[scenario_id] = (payload, snapshot.name)
+    return sources
+
+
+def expected_sizes(scenario_ids):
     sizes = dict(EXPECTED_PATCHED_SIZES)
-    for block_name in laser_build.MULTILOAD_BLOCKS:
-        sizes[f"{block_name}.CAS"] = 144 + 0x49DF
-    for block_name in laser_build.NATIVE_GRAPHICS_BLOCKS:
-        sizes[f"{block_name}.CAS"] = 144 + LARGE_LOW_SIZE + LARGE_HIGH_SIZE
+    for scenario_id in scenario_ids:
+        sizes[f"L{scenario_id:02X}.CAS"] = 144 + 0x49DF
+        sizes[f"G{scenario_id:02X}.CAS"] = 144 + LARGE_LOW_SIZE + LARGE_HIGH_SIZE
+    sizes["EXP.CAS"] = 144 + laser_build.EXPANSION_MENU_SIZE
     return sizes
 
 
@@ -311,11 +376,36 @@ def verify():
         if lscode_call(0xB15C) != bytes((0xC3, save_entry & 0xFF, save_entry >> 8)):
             raise ValueError("LS2.CAS save/load entry is not hooked")
         multiload_offset = symbols["TVC_MULTILOAD"] - loader.load_address
+        if loader.payload[multiload_offset:multiload_offset + 2] != b"\xfe\x68":
+            raise ValueError("TVC_MULTILOAD does not offer the expansion menu for 68H")
+        multiload_offset = symbols["TVC_MULTILOAD_ID"] - loader.load_address
         scenario_id = runtime_support("TVC_SCENARIO_ID")
         if loader.payload[multiload_offset:multiload_offset + 3] != bytes(
             (0x32, scenario_id & 0xFF, scenario_id >> 8)
         ):
             raise ValueError("TVC_MULTILOAD does not record the block ID in A")
+        expansion_name = symbols["TVC_EXPANSION_NAME"] - loader.load_address
+        if loader.payload[expansion_name:expansion_name + 4] != b"\x03EXP":
+            raise ValueError("LOADER.CAS expansion menu is not EXP.CAS")
+
+        menu = read_tvc_cas(build_dir / "exp.cas")
+        menu_segment = parse_rtvc_toml(
+            build_dir / "lasersqd_expansion_menu.toml"
+        )["segments"][0]
+        menu_code = bytes(menu_segment["bytes"])
+        if menu.file_type != 0 or menu.auto_run or menu.load_address != 0x19EF:
+            raise ValueError("EXP.CAS has unexpected TVC metadata")
+        if len(menu.payload) != 0xC000 - 0xB621 or menu_segment["addr"] != 0xB621:
+            raise ValueError("EXP.CAS does not fill B621H-BFFFH")
+        if menu.payload[:len(menu_code)] != menu_code or any(
+            menu.payload[len(menu_code):]
+        ):
+            raise ValueError("EXP.CAS does not match its assembled menu")
+        key_scan = runtime_support("TVC_KEY_SCAN")
+        if bytes((0xCD, key_scan & 0xFF, key_scan >> 8)) not in menu_code:
+            raise ValueError("EXP.CAS does not call TVC_KEY_SCAN")
+        if bytes.fromhex("241c140c04030b131b23") not in menu_code:
+            raise ValueError("EXP.CAS key table is not 1-9 and 0")
         if symbols["TVC_NATIVE_FONT_END"] > laser_build.TVC_SUPPORT_ADDR:
             raise ValueError("native font overlaps resident support")
         save_header = symbols["TVC_SAVE_HEADER"] - loader.load_address
@@ -348,26 +438,48 @@ def verify():
         if hidden_document["next_addr"] > 0xC000:
             raise ValueError("hidden VID0 payload exceeds its mapped page")
 
+        scenarios = scenario_sources()
+        expected_ids = {0x64, 0x65, 0x66, *range(0x68, 0x72)}
+        if set(scenarios) != expected_ids:
+            raise ValueError("scenario IDs are not 64H-66H and 68H-71H")
         scenario_files = 0
-        for block_name, block_index in laser_build.MULTILOAD_BLOCKS.items():
-            payload = read_tap_block_data(source_tap, block_index)
-            disk_name = f"{block_name}.CAS"
+        for scenario_id, (payload, label) in scenarios.items():
+            disk_name = f"L{scenario_id:02X}.CAS"
             cas = read_tvc_cas(build_dir / disk_name.lower())
             if cas.file_type != 0 or cas.auto_run:
                 raise ValueError(f"{disk_name} has unexpected TVC metadata")
             if cas.load_address != 0x19EF:
                 raise ValueError(f"{disk_name} has unexpected load address")
-            if cas.payload != payload:
-                raise ValueError(
-                    f"{disk_name} does not match TAP block {block_index}"
-                )
+            if len(payload) != 0x49DF or cas.payload != payload:
+                raise ValueError(f"{disk_name} does not match {label}")
             scenario_files += 1
 
         native_graphics_files = 0
         cpc_tapes = laser_build.source_cdt()
-        for block_name, (block_index, flag) in laser_build.NATIVE_GRAPHICS_BLOCKS.items():
-            scenario = read_tap_block_data(source_tap, block_index)
-            cpc = cpc_graphics.read_cpc_scenario(cpc_tapes, flag)
+        cpc_blocks = {
+            scenario_id: cpc_graphics.read_cpc_scenario(cpc_tapes, flag)
+            for scenario_id, (_block, flag) in laser_build.TAP_SCENARIOS.items()
+            if flag is not None
+        }
+        donors = {
+            scenario_id: (scenarios[scenario_id][0], cpc)
+            for scenario_id, cpc in cpc_blocks.items()
+        }
+        for scenario_id, (scenario, _label) in scenarios.items():
+            block_name = f"G{scenario_id:02X}"
+            cpc = cpc_blocks.get(scenario_id)
+            if (cpc is None) != (block_name not in EXPECTED_SCENARIO_PALETTES):
+                raise ValueError(f"{block_name}.CAS has unexpected CPC source")
+            derived = None
+            if cpc is None:
+                cpc, units, donor, _count = cpc_graphics.derive_cpc_scenario(
+                    scenario, donors)
+                donor_cpc = cpc_blocks[donor]
+                start = 0x953F - 0x6369
+                derived = (f"G{donor:02X}", {
+                    donor_cpc[start + number * 64:start + number * 64 + 64]
+                    for number in range(1, 171)
+                })
             cas = read_tvc_cas(build_dir / f"{block_name.lower()}.cas")
             if cas.file_type != 0 or cas.auto_run:
                 raise ValueError(f"{block_name}.CAS has unexpected TVC metadata")
@@ -375,7 +487,8 @@ def verify():
                 raise ValueError(f"{block_name}.CAS has unexpected load address")
             if len(cas.payload) != LARGE_LOW_SIZE + LARGE_HIGH_SIZE:
                 raise ValueError(f"{block_name}.CAS has an invalid native size")
-            source = check_native_graphics(block_name, scenario, cpc, cas.payload)
+            source = check_native_graphics(
+                block_name, scenario, cpc, cas.payload, derived)
             print(f"verified {block_name}.CAS against {source} graphics")
             native_graphics_files += 1
 
@@ -386,7 +499,7 @@ def verify():
             capture_output=True,
         )
         entries = parse_directory(result.stdout)
-        sizes = expected_sizes()
+        sizes = expected_sizes(scenarios)
         if entries != sizes:
             raise ValueError(
                 f"unexpected DSK directory\nexpected: {sizes}\n"
@@ -394,7 +507,7 @@ def verify():
             )
 
         print(f"verified {len(EXPECTED_PATCHED_CAS)} patched CAS hashes")
-        print(f"verified {scenario_files} scenario CAS payloads against the TAP")
+        print(f"verified {scenario_files} scenario CAS payloads against the TAP and snapshots")
         print(f"verified {native_graphics_files} native graphics CAS payloads")
         print(f"verified {len(entries)} DSK directory entries")
         print("Laser Squad clean build smoke checks passed")

@@ -184,11 +184,11 @@ Current files on the image:
 | `LOADER.CAS` | [lasersqd_loader.asm](src/lasersqd_loader.asm) | Autorun BASIC wrapper plus the two-stage assembly disk loader |
 | `LS1.CAS` | [lasersqd_ls_7530_tvc.asm](src/lasersqd_ls_7530_tvc.asm) | Converted first-stage payload loaded to `7530H` |
 | `LS2.CAS` | [lasersqd_lscode_5e28_tvc.asm](src/lasersqd_lscode_5e28_tvc.asm) | Original `LSCODE` payload plus the TVC hardware overlay, loaded to `5E28H` |
-| `L64.CAS` | `LASERSQD.TAP` block 6 | Scenario 1 payload loaded unchanged at `B621H-FFFFH` |
-| `L65.CAS` | `LASERSQD.TAP` block 7 | Scenario 2 payload loaded unchanged at `B621H-FFFFH` |
-| `L66.CAS` | `LASERSQD.TAP` block 8 | Scenario 3 payload loaded unchanged at `B621H-FFFFH` |
-| `L68.CAS` | `LASERSQD.TAP` block 9 | First expansion payload loaded unchanged at `B621H-FFFFH` |
-| `G64.CAS`-`G68.CAS` | Offline conversion of each scenario's `E8DFH-FFFEH` table | One native GRAPHICS 4 mask table per scenario, loaded into ordinary U0/U1 RAM |
+| `L64.CAS`-`L66.CAS` | `LASERSQD.TAP` blocks 6-8 | Scenarios 1-3 loaded unchanged at `B621H-FFFFH` |
+| `L68.CAS`-`L6B.CAS` | `LASERSQD.TAP` blocks 9-12 | Expansion Kits 1 and 2: Cyber Hordes, Paradise Valley, Stardrive, Laser Platoon |
+| `L6C.CAS`-`L71.CAS` | `B621H-FFFFH` of fan `.z80` snapshots 15-20 | Dead City, Saboteurs, Melter Squad, Assassins 2, Hostile Takeover, Return to the Moonbase |
+| `G64.CAS`-`G71.CAS` | Offline conversion of each scenario's tiles | One native GRAPHICS 4 tile table per scenario, loaded into ordinary U0/U1 RAM |
+| `EXP.CAS` | [lasersqd_expansion_menu.asm](src/lasersqd_expansion_menu.asm) | Expansion chooser read to `B621H-BFFFH` for menu option 5 |
 
 [lasersqd_lscode_5e28_tvc.asm](src/lasersqd_lscode_5e28_tvc.asm) is an overlay, not
 a replacement implementation. The build takes the pristine `5E28H-B620H`
@@ -293,7 +293,10 @@ multiload status or the selected scenario number.
 The original multiload boundary at `B15CH` prepares a `49DFH`-byte payload at
 `B621H` and originally enters the Spectrum ROM tape loader through `B199H` and
 `B1A0H`. Mode 1 now jumps to the page-0 TVC support while retaining the
-original IDs selected by `B1C3H`: `64H`, `65H`, `66H`, and `68H`.
+original IDs selected by `B1C3H`: `64H`, `65H`, `66H`, and `68H`. `68H`
+first runs the expansion chooser (see Expansion scenarios below), which
+turns it into one of `68H-71H`. The file names are `L` and `G` followed by
+the ID in hex.
 
 Each original payload is stored as one named CAS containing its unchanged
 `49DFH` bytes. The page-0 loader maps U2 and U3 together, then block-reads
@@ -780,7 +783,7 @@ The converted memory layout on a 64K TVC is:
 | Range | Size | Use |
 | --- | ---: | --- |
 | `1BB3-21B2H` | `0600H` | Loader-resident slot-3 native font codes `20H-7FH` |
-| `21BC-281BH` | `0660H` | TVC runtime support and writable state (limit `287FH`) |
+| `21BC-2851H` | `0696H` | TVC runtime support and writable state (limit `287FH`) |
 | `2880H-3EBFH` | `1640H` | Tiles 0-88 (CPC-derived since 2026-10-16) |
 | `4000H-57FFH` | `1800H` | Tiles 89-170, palette, and three lookup pages |
 | `5800H-5AFFH` | `0300H` | Spectrum attribute state retained for game logic |
@@ -1109,9 +1112,18 @@ sounds are about 10.7% lower (roughly two semitones) and 12% longer than on a
 These are not known blockers for the confirmed playable path. They record
 branches or fidelity work that have not been exhaustively validated:
 
-- Exercise every scenario and expansion branch. In particular, trace the later
-  repeated `68H` requests so TAP blocks 10-12 are selected in their original
-  sequence; the first `68H` request currently uses block 9.
+- Play each expansion beyond deployment. All ten load byte-exact and reach
+  the player prompt, and four were driven to a drawn deployment map; none has
+  been played through a turn or to victory.
+- Decide whether to support fan scenarios 8-14, which need their modified
+  Russian engine (see Expansion scenarios).
+- TODO: draw CPC-style tiles for the glyphs that `derive_cpc_scenario`
+  converts from the Spectrum: 69 in The Stardrive, 61 in Laser Platoon, 15 in
+  Dead City, 12 in The Melter Squad, 6 each in The Assassins 2 and Hostile
+  Takeover, and 2 each in Saboteurs and Return to the Moonbase. Unmatched unit
+  sprites (all of Laser Platoon's, 48 of The Stardrive's 72 table entries) are
+  also still Spectrum-coloured. They would be added as overrides keyed by the
+  Spectrum bitmap.
 - Port `B15CH` verify mode 2 used by saved-game handling.
 - Investigate TVC cassette copy-protection behavior: a normal `SAVE` program
   file has a 16-byte internal header, but multiload machine-code blocks may use
@@ -1228,3 +1240,109 @@ The picture is appended to LS1 at `7F00H-BAFFH` and copied through a U1
 buffer at `5B00H`, alternating page 2 between U2 and VID0. It stays up while
 LSCODE loads; the support-image routine `TVC_END_LOADING_SCREEN` then blanks
 the paper and restores `R1=64`, `R2=75`, and GRAPHICS 4 before `5E28H`.
+
+### Expansion scenarios (2026-10-17)
+
+On the Spectrum, menu option 5 asked the tape for the next block with flag
+`68H`. `LASERSQD.TAP` holds four of them in a row (blocks 9-12: Cyber Hordes,
+Paradise Valley, Stardrive, Laser Platoon), so the player chose by tape
+position. They were identified against the Laser Squad Plus tapes and the
+k1.spdns.de snapshots. Blocks 9 and 10 differ from the Plus tapes' `68H` and
+`69H` in only 145 and 277 bytes, and the Stardrive and Laser Platoon snapshots
+equal blocks 11 and 12 exactly.
+
+The same archive holds 13 fan scenarios as `.z80` snapshots taken at the
+menu right after a scenario block loaded. In every snapshot that can be
+checked against a tape, `B621H-FFFFH` equals the block, so it is used as the
+original payload. The engines in the snapshots were compared with `LSCODE`,
+ignoring runtime workspace (`5E28H-5E3FH`, `B0C7H`, `B5B3H-B5BCH`, and
+several game tables that also differ in official-scenario snapshots):
+
+| Snapshots | Engine differences | Decision |
+| --- | --- | --- |
+| 18-20 | none | included |
+| 15-16 Dead City, Saboteurs | menu text `B050H-B066H` and tape loader `B166H-B213H` | included |
+| 17 The Melter Squad | 128K AY music: `OUT (FEH)` → `OUT (FBH)`, `B5BEH` pages in a player, shortened beeper loops at `6904H`, `6FD5H`, `7549H` | included; the TVC keeps the original beeper effects and has no music |
+| 8-14 Mafia ... Biowar | Russian TR-DOS edition: gameplay changes at `6646H`, `665AH`, `6775H` (`AC06H`→`AC0AH`), `6D1EH` (`IX+17H`→`IX+23H`), `706AH`, `7646H`, `7EF2H`, `7F76H`, `9696H`, `9BD0H`, `A538H`; new code at `B614H`; rewritten loader and menu | excluded by user decision; would need a second engine build |
+
+`EXP.CAS` replaces the tape search. `TVC_MULTILOAD` reads it with the new
+`TVC_LOAD_PAYLOAD` entry and `HL=0000H`, which stops after the `B621H-BFFFH`
+half. That leaves the U3 half and the `2880H` tile staging area untouched.
+The chosen scenario's payload overwrites the overlay right after it returns.
+The overlay clears the screen with `602CH` and prints its own message
+through `6557H`, using `675EH`'s double-height settings. The message uses
+`F5H` (row, column), `F6H` (attribute pair), and the `FBH`/`FCH` literal-text
+codes, with message `6CH`'s attributes. It waits with `6A6DH`, scans
+`TVC_KEY_SCAN` for keys 1-9 and 0 (the `A2B3H` table extended), clicks
+through `B5BEH`, and returns `68H` plus the key index. X (TVC row 6, column
+2) returns `00H`, which `TVC_MULTILOAD` reports as a failed load. `B1C3H`
+then redraws the scenario menu exactly as after a tape error, and the
+prompt line shows `X: BACK`. The paper shows rows
+1-23 only. Ten double-height lines fill rows 4-23, so the overlay leaves out
+message `53H`'s LASER SQUAD heading, which would have pushed the last two
+lines off the screen.
+
+Laser Platoon's `E79FH` descriptors 176, 177, 180, and 181 are `FFH/FFH`,
+past the 185-glyph source table. They map to the blank tile.
+
+The fallback first left every `E65FH` entry live (`FEH` with a raw glyph map).
+During play, `8EF4H`, `90E4H`, `9A9CH`, and others point `B716H` at `E65FH`
+before a full `612AH` redraw. Every cell then went through the raw
+converter, so scrolling in the expansions was slow. Only the unit entries
+change: `6D10H` stores into `E660H+2*(5D26H)`, and `A2B3H` numbers the units
+from `8CH` (`5D26H`) for 20 slots. The fallback now pre-colours every other
+`E65FH` entry and keeps `8CH-9FH` live. This fits the 171-tile table for
+every scenario (at most 148 tiles). An `E65FH` `612AH` redraw in the Stardrive
+fell from 1,029,396 to 286,036 cycles (16.5 to 4.6 frames), the same as an
+`E79FH` redraw. That measurement predates the borrowed CPC tiles below, which
+also leave only the unit entries live.
+
+Paradise Valley uses CPC block `69H`. No CPC dump of Expansion Kit 2 exists
+(cpcrulez lists only Kit 1), and the fan scenarios never had a CPC release.
+
+The scenario list made the 360K disk too small: each scenario needs about
+31 KB, so the image is now 720K (`rtvc-dsk new720`).
+
+#### Borrowed CPC tiles for scenarios without CPC media (2026-10-17)
+
+The user approved giving `6AH-71H` CPC graphics. Glyph bitmaps were compared
+with the five CPC-backed scenarios. Assassins 2 and Hostile Takeover use 138
+of 138 glyphs from The Assassins, and Saboteurs and Return to the Moonbase use
+101 of 101 from Moonbase Assault. Dead City has 130 of 139 and The Melter
+Squad 124 of 132 from The Assassins. The Stardrive (21 of 87) and Laser
+Platoon (35 of 87) have mostly new art.
+
+`cpc_graphics.derive_cpc_scenario` picks the donor that shares the most
+bitmaps and builds a CPC-style scenario block from it:
+
+- The donor's tiles, palette, and block layout are kept.
+- Each descriptor whose bitmap a donor descriptor draws takes that CPC tile
+  (same Spectrum attribute first, then the donor's most common tile for the
+  bitmap).
+- Unit table glyphs take the donor's CPC soldier from validated unit rows.
+- Every other glyph is converted from the Spectrum bitmap with the fixed
+  `INK_SLOTS` colours, which the runtime converter and text also use with the
+  donor palette. It goes into a tile slot the scenario does not reference,
+  its own glyph number when free.
+
+`cpc_tile_set` then processes the block like a real CPC one, with two
+differences. The descriptor-numbering check is skipped. Unit sprites
+without a CPC match, and the unit entries `8CH-9FH`, stay on the raw
+converter, so they keep their team attribute exactly rather than borrowing
+the closest CPC soldier. No non-unit descriptor uses the raw path.
+
+| ID | Donor | Converted tiles | Unit table entries with a CPC soldier |
+| --- | --- | ---: | --- |
+| `6AH` The Stardrive | `68H` | 69 | 24 of 72 |
+| `6BH` Laser Platoon | `64H` | 61 | 0 of 72 |
+| `6CH` Dead City | `64H` | 15 | 32 of 32 |
+| `6DH` Saboteurs | `65H` | 2 | 102 of 112 |
+| `6EH` The Melter Squad | `64H` | 12 | 174 of 2048 |
+| `6FH` The Assassins 2 | `64H` | 6 | 32 of 32 |
+| `70H` Hostile Takeover | `64H` | 6 | 32 of 32 |
+| `71H` Return to the Moonbase | `65H` | 2 | 102 of 112 |
+
+The Melter Squad's 2048-entry unit table comes from a large row index in
+its `B71CH` rows; only the reachable rows matter at run time. `verify.py`
+checks that every descriptor of a derived Gxx draws either a donor CPC tile or
+its exact Spectrum conversion.
