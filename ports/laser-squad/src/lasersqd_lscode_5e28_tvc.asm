@@ -51,15 +51,15 @@ TVC_SPEAKER_ON  EQU 0BDH
         ORG 0B216H
         DB 03H                 ; CP 03H: verify
 
-        ; Dictionary word A9H (0B071H) keeps its 58-byte length; each line is
-        ; padded to the original 18-character width.
+        ; Dictionary word A9H (0B071H-0B0ABH) keeps its 59-byte length; each line
+        ; is padded with spaces to at least the original 18-character width.
         ; "1: SAVE GAME/2: LOAD GAME/3: VERIFY GAME"
         ORG 0B071H
         DB 31H,3AH,20H,53H,41H,56H,45H,20H,47H,41H,4DH,45H
         DB 20H,20H,20H,20H,20H,20H,2FH,32H,3AH,20H,4CH,4FH
         DB 41H,44H,20H,47H,41H,4DH,45H,20H,20H,20H,20H,20H
         DB 20H,2FH,33H,3AH,20H,56H,45H,52H,49H,46H,59H,20H
-        DB 47H,41H,4DH,45H,20H,20H,20H,20H,20H,20H
+        DB 47H,41H,4DH,45H,20H,20H,20H,20H,20H,20H,20H
 
         ORG 6A74H
         CALL %TVC_KEY_SCAN%    ; replace release-loop Spectrum ROM KEY-SCAN

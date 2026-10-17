@@ -36,7 +36,7 @@ from rtvc import parse_rtvc_toml, run_tool
 EXPECTED_PATCHED_CAS = {
     "LOADER.CAS": ("lasersqd_loader.cas", "6642fa6a911a090314d54789fe9f275074292f75558c1baa0ffd9f16c154e5a9"),
     "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "2f3166800b6d5028d19a368a7addcb61ea636abaa6f426cd457f3a9f02a196ee"),
-    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "eb6b6609ae9b64ee1e3010da6dbd04001833f95e9fb8969c22d656736b8c0596"),
+    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "0152960ee95eef325564a6136c2b1585f8dbbec5875869b74d178f9700bb47ac"),
 }
 
 EXPECTED_PATCHED_SIZES = {
@@ -290,6 +290,9 @@ def verify():
                 raise ValueError(f"LS2.CAS control method at {addr:04X}H is not hooked")
         if lscode_call(0xB0AD) != expected_jump("TVC_CONTROLS_SKIP"):
             raise ValueError("LS2.CAS controls selector is not skipped")
+        options_word = bytes(lscode_cas.payload[0xB070 - 0x5E28:0xB0AD - 0x5E28])
+        if options_word != b"|1: SAVE GAME      /2: LOAD GAME      /3: VERIFY GAME       |":
+            raise ValueError("LS2.CAS game-options word A9H differs")
         for addr, expected in EXPECTED_SOUND_PATCHES.items():
             offset = addr - 0x5E28
             if bytes(lscode_cas.payload[offset:offset + len(expected)]) != expected:

@@ -182,8 +182,11 @@ and B, `load "*"` injected) chose scenario 1. Execution went from `B0ADH`
 straight to the `A211H` players menu. On the `9D55H` armour screen, the
 `B0DCH` dispatch result was sampled while each key was held: Q and Up cleared
 bit 1, A and Down bit 2, P and Right bit 3, O and Left bit 4, and Space and Tab
-(joystick fire) bit 0, all with method `00H`. The renumbered game-options menu
-was checked only as bytes in `LS2.CAS`; it still needs an in-game run.
+(joystick fire) bit 0, all with method `00H`. A first build wrote only 58 of
+the 59 bytes of word `A9H`, leaving the original final `E` visible after
+`3: VERIFY GAME`; `verify.py` now checks the whole word. In the same boot,
+redirecting `A211H` to `B1F7H` drew the game-options menu with only the three
+lines, and key `1` reached `B21EH` (save). Keys 2 and 3 were not exercised.
 
 ## Draw-timing Probe
 

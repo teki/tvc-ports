@@ -230,7 +230,7 @@ profile and returns, leaving `B0C7H` at `00H`. Both callers are affected: the
 start-up path at `5E4CH` and option 1 of the `B1F7H` game-options menu. That
 menu now offers three options. Its count at `B205H` is 3, the dispatch compares
 at `B20EH`, `B212H`, and `B216H` become 1, 2, and 3 (save, load, verify), and
-dictionary word `A9H` at `B071H` is rewritten in place, at its original 58-byte
+dictionary word `A9H` at `B071H` is rewritten in place, at its original 59-byte
 length, to "1: SAVE GAME/2: LOAD GAME/3: VERIFY GAME". Each line is padded with
 spaces to the original 18-character width. The original `CALL B0ADH` fallback
 at `B219H` is now unreachable. The message and token data of the original
