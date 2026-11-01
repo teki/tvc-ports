@@ -6,7 +6,7 @@ Run after changing preparation, assembly sources, loader behavior, build logic,
 or shared tools:
 
 ```sh
-python3 verify.py
+uv run verify.py
 ```
 
 The command:
@@ -25,7 +25,7 @@ the ignored source-download cache.
 ## Build for Interactive Testing
 
 ```sh
-python3 build.py
+uv run build.py
 ```
 
 Start `rtvc` with `dist/lasersqd_tvc.dsk`.
@@ -152,8 +152,8 @@ runtime loading.
   match the CPC 464 layout tile for tile. Scenario 3 must use dim yellow/bright red/
   bright yellow and the `68H` expansion bright red/dim yellow/bright yellow,
   with CPC tiles from Side B.
-- **Firing collisions:** after `python3 build.py`, run
-  `python3 experiments/draw-timing/plot_attribute_check.py`; it must print
+- **Firing collisions:** after `uv run build.py`, run
+  `uv run experiments/draw-timing/plot_attribute_check.py`; it must print
   `PASS`. In play, shots must stop at walls that share a cell with a unit
   blob, and moving the aiming cross across a wall must leave the wall intact.
 - **Deployment scroll:** from the deployment screen with the cursor at the
@@ -190,11 +190,11 @@ lines, and key `1` reached `B21EH` (save). Keys 2 and 3 were not exercised.
 
 ## Draw-timing Probe
 
-After changing a renderer, run `python3 build.py`, then from the port:
+After changing a renderer, run `uv run build.py`, then from the port:
 
 ```sh
-python3 experiments/draw-timing/draw_timing.py --compare build/draw-baseline
-python3 experiments/draw-timing/plot_sweep.py <reference-build-dir> --count 600
+uv run experiments/draw-timing/draw_timing.py --compare build/draw-baseline
+uv run experiments/draw-timing/plot_sweep.py <reference-build-dir> --count 600
 ```
 
 `draw_timing.py` installs the build into `lsql-fire.rtvcsnap.zip` and times

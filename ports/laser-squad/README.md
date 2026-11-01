@@ -35,13 +35,14 @@ Corp, Biowar) need a modified Russian engine and are not included.
 
 ## Build
 
-Use Python 3.11 or newer. Build compatible `rtvc` command-line tools, or set
+Install [uv](https://docs.astral.sh/uv/); it runs the scripts with Python 3.11
+or newer. Build compatible `rtvc` command-line tools, or set
 `RTVC_BIN_DIR` or `RTVC_ROOT`. With sibling `rtvc` and `tvc-ports` checkouts,
 run:
 
 ```sh
-python3 prepare.py
-python3 build.py
+uv run prepare.py
+uv run build.py
 ```
 
 The first preparation downloads the exact Laser Squad TAP archive from World
@@ -67,7 +68,7 @@ Launch it from this directory with:
 Run the clean post-change smoke checks with:
 
 ```sh
-python3 verify.py
+uv run verify.py
 ```
 
 Generated `build/` and `dist/` files are ignored.

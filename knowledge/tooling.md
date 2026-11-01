@@ -4,7 +4,9 @@ The `rtvc` repository supplies the emulator and media tools. Ports follow the
 current compatible tool interfaces rather than pinning an emulator revision.
 
 Repository scripts require Python 3.11 or newer. Read TOML with the
-standard-library `tomllib`.
+standard-library `tomllib`. Scripts are run with `uv run`; each entry point
+declares its Python version and dependencies in an inline
+`# /// script` block, so no virtual environment or system Python is needed.
 
 The flat `tools/media.py` module holds proven format-level operations shared by
 ports: verified ZIP-member and plain-file acquisition, TAP block parsing,

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Build a release zip of the Laser Squad TVC port, named by commit hash.
 
 Refuses to run unless the whole repository is committed (no modified,

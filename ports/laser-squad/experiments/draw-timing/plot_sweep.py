@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Experiment: differential sweep of the native 844CH pixel plotter.
 
 Runs the same seeded set of plot cases against two builds (for example the

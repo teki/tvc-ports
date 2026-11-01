@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Convert manual/LaserSquad.md to a single self-contained HTML file.
 
 Handles the Markdown subset the manual uses (headings, paragraphs, lists,

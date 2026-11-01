@@ -35,5 +35,5 @@ Read the repository [port-game skill](../../.agents/skills/port-game/SKILL.md),
 After changing sources, patches, loaders, media handling, or shared tools, run:
 
 ```sh
-python3 verify.py
+uv run verify.py
 ```

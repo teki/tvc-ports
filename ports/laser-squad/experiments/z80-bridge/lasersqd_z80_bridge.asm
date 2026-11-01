@@ -1,7 +1,7 @@
 ; Experimental Spectrum .z80-to-TVC bridge used during Laser Squad bring-up.
 ;
 ; Load decoded snapshot RAM with:
-;   python3 z80_to_toml.py /path/to/reference.z80 -o /tmp/reference.z80.toml
+;   uv run z80_to_toml.py /path/to/reference.z80 -o /tmp/reference.z80.toml
 ;   rtvc debugger: loadz80toml /tmp/reference.z80.toml
 ;
 ; Then assemble this file to U0, map U0/VID0/U2/U3, set PC=0000H, and step/run.

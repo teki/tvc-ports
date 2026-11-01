@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Clean-build and smoke-check the Laser Squad TVC disk image."""
 
 from __future__ import annotations

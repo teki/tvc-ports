@@ -35,7 +35,9 @@ patches, and validation procedure.
 
 ## Requirements
 
-- Python 3.11 or newer; the scripts use the standard-library `tomllib`.
+- [uv](https://docs.astral.sh/uv/), which runs the scripts with Python 3.11 or
+  newer (the standard-library `tomllib` is required) and downloads one if
+  needed.
 - Compatible `rtvc` command-line tools.
 
 ## Build and Run a Port
@@ -44,8 +46,8 @@ For Laser Squad, start in the repository root and run:
 
 ```sh
 cd ports/laser-squad
-python3 prepare.py
-python3 build.py
+uv run prepare.py
+uv run build.py
 ../../tools/rtvc -d dist/lasersqd_tvc.dsk
 ```
 
@@ -57,7 +59,7 @@ The original media and generated DSK remain local and are not committed.
 After changing port sources or build tooling, run the clean smoke check:
 
 ```sh
-python3 verify.py
+uv run verify.py
 ```
 
 This rebuilds the port in a temporary directory and checks the generated CAS

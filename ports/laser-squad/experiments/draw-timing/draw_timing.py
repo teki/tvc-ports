@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Experiment: emulated cycle cost of Laser Squad drawing paths.
 
 Starts a headless rtvc from the in-game firing snapshot and times the same
@@ -7,7 +10,7 @@ with the current TVC build (support image, hidden VID0 code, native font and
 patched LSCODE). The Spectrum column is the original code executed on the TVC
 CPU without video waits, i.e. a Spectrum T-state count without contention.
 
-Run `python3 build.py` first; the probe reads the ignored build TOMLs.
+Run `uv run build.py` first; the probe reads the ignored build TOMLs.
 """
 
 import argparse

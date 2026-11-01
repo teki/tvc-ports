@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Convert plain ZX Spectrum 48K .z80 snapshots to rtvc TOML segments."""
 
 import argparse

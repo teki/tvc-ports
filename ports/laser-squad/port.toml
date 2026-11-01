@@ -81,6 +81,6 @@ path = "sources/20_Return_To_The_Moonbase.z80"
 sha256 = "f0ccaeae4fcaeb54f34b8a04d33a38f14bb485aab0ddebecf921a04f85ecdc72"
 
 [commands]
-prepare = "python3 prepare.py"
-build = "python3 build.py"
-verify = "python3 verify.py"
+prepare = "uv run prepare.py"
+build = "uv run build.py"
+verify = "uv run verify.py"

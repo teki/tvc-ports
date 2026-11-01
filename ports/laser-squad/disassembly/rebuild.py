@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["skoolkit==10.0"]
+# ///
 """Rebuild the canonical and loader-wait SkoolKit disassemblies."""
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ def command(name: str) -> Path:
     if not path.is_file():
         raise FileNotFoundError(
             f"cannot find {name} beside {sys.executable}; "
-            "run this script with the disassembly virtual environment"
+            "run this script with `uv run rebuild.py`"
         )
     return path
 

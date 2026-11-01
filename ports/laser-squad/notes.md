@@ -170,7 +170,7 @@ and redirect the numeric-key and Spectrum graphics entry points to it.
 [build.py](build.py) builds the standalone disk image:
 
 ```bash
-python3 build.py
+uv run build.py
 ```
 
 Intermediate assembler TOML, raw BIN, and CAS files are kept under the ignored
@@ -401,7 +401,7 @@ The verified source tape is downloaded when absent and converted to readable
 TOML:
 
 ```bash
-python3 prepare.py
+uv run prepare.py
 ```
 
 The ignored `build/prepared/LASERSQD.TAP.toml` preserves all 13 original TAP
@@ -473,7 +473,7 @@ snapshot is not a port input. Supply a compatible Spectrum 48K `.z80`
 snapshot explicitly when using it:
 
 ```bash
-python3 experiments/z80-bridge/z80_to_toml.py \
+uv run experiments/z80-bridge/z80_to_toml.py \
   /path/to/reference.z80 -o /tmp/reference.z80.toml
 ```
 

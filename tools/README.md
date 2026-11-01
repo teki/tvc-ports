@@ -11,6 +11,10 @@ ports; leave game-specific orchestration in the port itself.
   `rtvc-cas2wav`, and `zx82` are executable wrappers around the corresponding
   compatible commands.
 
+The wrappers are uv scripts (`#!/usr/bin/env -S uv run --script`), so they
+run with Python 3.11 or newer regardless of the system `python3`. On Windows,
+where shebangs are ignored, prefix them with `uv run --script`.
+
 Run them directly from the repository root:
 
 ```sh

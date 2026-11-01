@@ -33,41 +33,39 @@ code refers to data or entry points that it did not classify as routines.
 
 ## Rebuild
 
-SkoolKit 10.0 requires Python 3.11 or newer here, matching the repository
-baseline. The local `.venv` is intentionally ignored by Git. `rebuild.py`
-acquires the verified TAP when it is absent and recreates both disassembly
-passes:
+`rebuild.py` declares SkoolKit 10.0 in its inline script metadata, so
+`uv run` provides it in a cached environment. It acquires the verified TAP
+when it is absent and recreates both disassembly passes:
 
 ```bash
 cd ports/laser-squad/disassembly
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python rebuild.py
+uv run rebuild.py
 ```
 
-The equivalent canonical commands are:
+The equivalent canonical commands, with the SkoolKit commands installed by
+`uv tool install skoolkit==10.0`, are:
 
 ```bash
 
-.venv/bin/tapinfo.py ../sources/LASERSQD.TAP > tape-info.txt
-.venv/bin/tap2sna.py \
+tapinfo.py ../sources/LASERSQD.TAP > tape-info.txt
+tap2sna.py \
   --ram load=4,30000 \
   --ram load=6,24104 \
   --start 24104 \
   --stack 24100 \
   ../sources/LASERSQD.TAP lasersqd.z80
 
-.venv/bin/sna2ctl.py \
+sna2ctl.py \
   --comments --handle-rst --hex \
   --start 0x5E28 --end 0xB621 \
   lasersqd.z80 > lasersqd.ctl
-.venv/bin/sna2skool.py \
+sna2skool.py \
   --comments --handle-rst --hex \
   -c lasersqd.ctl lasersqd.z80 > lasersqd.skool
-.venv/bin/skool2asm.py \
+skool2asm.py \
   --create-labels --hex \
   lasersqd.skool > lasersqd.asm
-.venv/bin/snapinfo.py lasersqd.z80 > snapshot-info.txt
+snapinfo.py lasersqd.z80 > snapshot-info.txt
 shasum -a 256 \
   ../sources/LASERSQD.TAP lasersqd.z80 lasersqd.ctl lasersqd.skool lasersqd.asm \
   > SHA256SUMS
@@ -76,7 +74,7 @@ shasum -a 256 \
 The loader-wait pass begins with a normal simulated Spectrum load:
 
 ```bash
-.venv/bin/tap2sna.py \
+tap2sna.py \
   ../sources/LASERSQD.TAP lasersqd-loader-wait.z80
 ```
 

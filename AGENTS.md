@@ -56,6 +56,11 @@ validation already run, and the next concrete steps.
 
 Repository scripts require Python 3.11 or newer and use the standard-library
 `tomllib`; do not add a local TOML parser or an older-Python fallback.
+Run them with [uv](https://docs.astral.sh/uv/): `uv run <script>.py`, or
+execute an entry point directly. Each entry point starts with a
+`#!/usr/bin/env -S uv run --script` shebang and inline script metadata that
+declares `requires-python = ">=3.11"` and any dependencies; give new entry
+points the same header instead of relying on the system `python3`.
 
 Each mature port should have three explicit operations:
 

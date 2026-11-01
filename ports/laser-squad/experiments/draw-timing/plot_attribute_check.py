@@ -1,9 +1,12 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Experiment: 844CH plotter collision and XOR across attribute changes.
 
 A wall pixel drawn under one attribute must still block a shot after its cell
 takes another attribute (an object or marker in the same 8x8 cell), and two
-XORs (the aiming cross) must restore it. Run `python3 build.py` first.
+XORs (the aiming cross) must restore it. Run `uv run build.py` first.
 """
 
 import pathlib
