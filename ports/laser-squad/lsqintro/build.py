@@ -116,13 +116,6 @@ def main() -> None:
     lines = [f"{name:24} ${value:04X}" for name, value in sorted(symbols.items(), key=lambda kv: kv[1])]
     INTRO_SYM.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"{INTRO_CAS.relative_to(ROOT)} ${segment['addr']:04X}-${end - 1:04X}")
-    if end > 0x7E00:
-        raise SystemExit("intro collides with the stack")
-    for name in ("pattern", "stars", "scroll"):
-        addr = symbols[name]
-        if addr & 0xFF:
-            raise SystemExit(f"{name} at ${addr:04X} is not 256-aligned")
-        print(f"{name:8} ${addr:04X}")
 
 
 if __name__ == "__main__":

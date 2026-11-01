@@ -6,7 +6,6 @@
         ; those 105 T polling for the frame interrupt request, so the loop resyncs every
         ; frame; half-T video waits make it slip by up to one 28-T poll step, which
         ; keeps every mode write inside horizontal blanking. Check with timing.py.
-        ; DS n pads with n NOPs (fill 0).
 
         BASIC_START
 
@@ -207,7 +206,9 @@ BLANK_WORK_PAT:
         JR Z,PAT_NEXT
         AND 0FFH
         AND 0FFH
-        DS 27      ; 27 x NOP, 108 T: same 141 T as the PAT_NEXT path
+        REPT 27            ; 108 T: same 141 T as the PAT_NEXT path
+        NOP
+        ENDR
         JR PAT_JOIN
 PAT_JOIN:
         EX AF,AF'
@@ -302,7 +303,9 @@ BLANK_WORK_RESTORE:
         LD E,L
         DEC DE
         EX AF,AF'
-        DS 2               ; 95 T; the other 105 T go to FRAME_WAIT
+        REPT 2             ; 95 T; the other 105 T go to FRAME_WAIT
+        NOP
+        ENDR
 
 BANNER_MUSIC1:
         OUT (06H),A
@@ -329,7 +332,9 @@ BANNER_MUSIC1:
         LD (SAMP),A
         LD B,45
         AND 0FFH
-        DS 3       ; 3 x NOP, 12 T
+        REPT 3             ; 12 T
+        NOP
+        ENDR
         JP BANNER_WORK
 
 BANNER_WORK:
@@ -347,7 +352,9 @@ BANNER_WORK_COPY:
         LD (SRC),HL
         AND 0FFH
         AND 0FFH
-        DS 20      ; 20 x NOP, 80 T
+        REPT 20            ; 80 T
+        NOP
+        ENDR
         JR BANNER_WORK_JOIN
 BANNER_WORK_ROW:
         LD A,(IY+0)
@@ -364,7 +371,9 @@ BANNER_WORK_ROW:
         JR BANNER_WORK_MERGE
 BANNER_WORK_NOWRAP:
         AND 0FFH
-        DS 5       ; 5 x NOP, 20 T
+        REPT 5             ; 20 T
+        NOP
+        ENDR
 BANNER_WORK_MERGE:
         LD (SRC),HL
         EXX
@@ -402,7 +411,9 @@ LOWER_MUSIC1:
         LD (SAMP),A
         LD B,75
         AND 0FFH
-        DS 3       ; 3 x NOP, 12 T
+        REPT 3             ; 12 T
+        NOP
+        ENDR
         JP LOWER_WORK
 
 LOWER_WORK:
@@ -420,7 +431,9 @@ LOWER_WORK_COPY:
         LD (SRC),HL
         AND 0FFH
         AND 0FFH
-        DS 20      ; 20 x NOP, 80 T
+        REPT 20            ; 80 T
+        NOP
+        ENDR
         JR LOWER_WORK_JOIN
 LOWER_WORK_ROW:
         LD A,(IY+0)
@@ -437,7 +450,9 @@ LOWER_WORK_ROW:
         JR LOWER_WORK_MERGE
 LOWER_WORK_NOWRAP:
         AND 0FFH
-        DS 5       ; 5 x NOP, 20 T
+        REPT 5             ; 20 T
+        NOP
+        ENDR
 LOWER_WORK_MERGE:
         LD (SRC),HL
         EXX
@@ -502,6 +517,7 @@ STAR_P:
 FRAMES:
         DW 0
 
+        ASSERT $ <= 6000H, "code and variables overlap PATTERN"
         DS 6000H-$
 PATTERN:
         DW 1097
@@ -528,11 +544,16 @@ PATTERN:
         DW 4389
         DB 24
         DB 0
+        ASSERT $ <= 6100H, "PATTERN overlaps STARS"
         DS 6100H-$
 STARS:
         ; {{STARS}}
+        ASSERT $ <= 6200H, "STARS overlaps SCROLL"
         DS 6200H-$
 SCROLL:
         ; {{SCROLL}}
 BANNER:
         ; {{BANNER}}
+        ASSERT $ <= 7E00H, "intro collides with the stack at 7E00H"
+        ASSERT BANNER-SCROLL = 256, "scroll stream must be 256 bytes for INC IYL"
+        ASSERT $-BANNER = 5760, "banner must be 90 lines of 64 bytes"
