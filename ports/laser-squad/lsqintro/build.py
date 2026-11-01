@@ -1,0 +1,129 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Build the TVC intro with rtvc-asm."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent
+REPO_ROOT = ROOT.parents[2]
+sys.path.insert(0, str(REPO_ROOT / "tools"))
+
+from rtvc import find_runtime_root, find_tool, parse_rtvc_toml, run_tool
+
+BUILD_DIR = ROOT / "build"
+DIST_DIR = ROOT / "dist"
+GENERATED_ASM = BUILD_DIR / "intro.gen.asm"
+INTRO_TOML = BUILD_DIR / "intro.toml"
+INTRO_SYM = BUILD_DIR / "intro.sym"
+INTRO_CAS = DIST_DIR / "intro.cas"
+ROM_NAME = "TVC12_D4.64K"
+FONT = 0x474
+
+
+def rom_path() -> Path:
+    return find_runtime_root(find_tool("rtvc")) / "roms" / ROM_NAME
+
+
+def db_lines(data: bytes) -> str:
+    rows = []
+    for offset in range(0, len(data), 16):
+        chunk = data[offset : offset + 16]
+        rows.append("        DB " + ",".join(f"{byte:02X}H" for byte in chunk))
+    return "\n".join(rows)
+
+
+def scroll_bytes() -> bytes:
+    rom = rom_path().read_bytes()
+    message = "HAUNTED CASTLE  "
+    if len(message) != 16:
+        raise SystemExit(f"message is {len(message)} chars, need 16")
+    out = bytearray()
+    for ch in message:
+        glyph = rom[FONT + ord(ch) * 10 : FONT + ord(ch) * 10 + 8]
+        for half in (0, 1):
+            for row in glyph:
+                if half == 0:
+                    out.append(row & 0xF0)
+                else:
+                    out.append((row & 0x0F) << 4)
+    if len(out) != 256:
+        raise SystemExit(f"scroll stream is {len(out)}")
+    return bytes(out)
+
+
+def star_bytes() -> bytes:
+    state = 0x1234
+    used = set()
+    addrs = []
+    while len(addrs) < 32:
+        state = (state * 1103515245 + 12345) & 0x7FFFFFFF
+        y = 90 + (state % 141)
+        state = (state * 1103515245 + 12345) & 0x7FFFFFFF
+        col = state % 64
+        addr = 0x8000 + y * 64 + col
+        if addr in used:
+            continue
+        used.add(addr)
+        addrs.append(addr)
+    blob = bytearray()
+    for addr in addrs:
+        blob.append(addr & 0xFF)
+        blob.append(addr >> 8)
+    return bytes(blob)
+
+
+def source() -> str:
+    text = (ROOT / "intro.asm").read_text(encoding="utf-8")
+    banner = (ROOT / "banner.tvc").read_bytes()
+    if len(banner) != 5760:
+        raise SystemExit(f"banner.tvc is {len(banner)} bytes, need 5760")
+    replacements = {
+        "; {{STARS}}": db_lines(star_bytes()),
+        "; {{SCROLL}}": db_lines(scroll_bytes()),
+        "; {{BANNER}}": db_lines(banner),
+    }
+    for marker, block in replacements.items():
+        if marker not in text:
+            raise SystemExit(f"missing {marker} in intro.asm")
+        text = text.replace(marker, block, 1)
+    return text
+
+
+def assemble(fmt: str, output: Path) -> None:
+    run_tool("rtvc-asm", ["--format", fmt, GENERATED_ASM, "-o", output])
+
+
+def main() -> None:
+    BUILD_DIR.mkdir(exist_ok=True)
+    DIST_DIR.mkdir(exist_ok=True)
+    GENERATED_ASM.write_text(source(), encoding="utf-8")
+    assemble("cas", INTRO_CAS)
+    assemble("toml", INTRO_TOML)
+    doc = parse_rtvc_toml(INTRO_TOML)
+    segments = doc["segments"]
+    if len(segments) != 1:
+        raise SystemExit(f"expected one segment, got {len(segments)}")
+    segment = segments[0]
+    if segment["addr"] != 0x19EF:
+        raise SystemExit(f"segment starts at {segment['addr']:04X}")
+    end = doc["next_addr"]
+    symbols = {name.lower(): value for name, value in doc["symbols"].items()}
+    lines = [f"{name:24} ${value:04X}" for name, value in sorted(symbols.items(), key=lambda kv: kv[1])]
+    INTRO_SYM.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{INTRO_CAS.relative_to(ROOT)} ${segment['addr']:04X}-${end - 1:04X}")
+    if end > 0x7E00:
+        raise SystemExit("intro collides with the stack")
+    for name in ("pattern", "stars", "scroll"):
+        addr = symbols[name]
+        if addr & 0xFF:
+            raise SystemExit(f"{name} at ${addr:04X} is not 256-aligned")
+        print(f"{name:8} ${addr:04X}")
+
+
+if __name__ == "__main__":
+    main()
