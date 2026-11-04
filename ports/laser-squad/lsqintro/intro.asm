@@ -1,11 +1,13 @@
         ; TVC split-mode intro. rtvc-asm source, assembled with --format cas.
-        ; Top 90 lines: 16-color banner. Below: 4-color stars, a bar, ROM-font scroller.
+        ; Top 90 lines: 16-color banner. Below: 4-color stars and a bar, then a
+        ; 2-color ROM-font scroller that moves one pixel a frame.
         ; One OUT (06H) per scanline sets the DAC sample and the video mode, so every
-        ; line, including its video RAM wait states, must take exactly 200 T-states.
-        ; The loop is 314 lines (one 62,800-T CRTC frame) less 105 T. FRAME_WAIT spends
-        ; those 105 T polling for the frame interrupt request, so the loop resyncs every
-        ; frame; half-T video waits make it slip by up to one 28-T poll step, which
-        ; keeps every mode write inside horizontal blanking. Check with timing.py.
+        ; line, including its video RAM wait states, must take 200 T-states; a line
+        ; pair must take exactly 400. The loop is 314 lines (one 62,800-T CRTC
+        ; frame) less 92 T. FRAME_WAIT spends them polling for the frame interrupt
+        ; request, so the loop resyncs every frame; half-T video waits make it slip
+        ; by up to one 28-T poll step, which keeps every mode write inside
+        ; horizontal blanking. Check with timing.py.
 
         BASIC_START
 
@@ -15,6 +17,7 @@
         SCREEN_END EQU 0BC00H
         BAR EQU 0B9C0H
         PATTERN_HI EQU 60H
+        FEEDTAB_HI EQU 62H
 
 START:
         DI
@@ -87,26 +90,16 @@ PLOT_STARS:
 
         LD HL,STARS
         LD (STAR_P),HL
-        LD HL,TEXT+1
-        LD (SRC),HL
-        LD DE,TEXT
-        LD IY,SCROLL
         LD IX,0
         XOR A
         LD (PAT_I),A
-        LD A,(PATTERN)
-        LD (LSTEP),A
-        LD A,(PATTERN+1)
-        LD (LSTEP+1),A
+        LD (FRAMES),A
         LD A,(PATTERN+2)
         LD (DUR),A
-        XOR A
-        LD (FRAMES),A
-        LD (FRAMES+1),A
         EXX
         LD HL,0
         LD DE,BASS
-        LD BC,4000H
+        LD BC,(PATTERN)
         EXX
 
         XOR A
@@ -114,20 +107,22 @@ PLOT_STARS:
         LD A,1
         JP BLANK_MUSIC1
 
+        ; Each music line starts with OUT (06H),A and computes the next sample,
+        ; which the following work line writes again. A two-voice square-wave
+        ; mix goes to DAC bits 2-5, the video mode to bits 0-1.
+
+        ; Lines 242-311: move one star a line pair.
 BLANK_MUSIC2:
         OUT (06H),A
         EXX
-        ADD HL,DE
+        ADD HL,DE          ; voice 1: BASS step in DE'
+        ADD IX,BC          ; voice 2: pattern step in BC'
         LD A,H
         EXX
         RLCA
         SBC A,A
         AND 7
         LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
         LD A,IXH
         RLCA
         SBC A,A
@@ -136,98 +131,10 @@ BLANK_MUSIC2:
         ADD A,A
         ADD A,A
         OR 1
-        LD (SAMP),A
-        LD (SCRATCH),A
-        JP $+3             ; 10 T: 197 T + 203 T work line (2-3 T VRAM waits) = 400
-        JP BLANK_WORK_STAR
-
-BANNER_MUSIC2:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 2
-        LD (SAMP),A
-        LD (SCRATCH),A
-        JP $+3             ; 10 T: 197 T + 203 T work line (2-3 T VRAM waits) = 400
-        JP BANNER_WORK
-
-LOWER_MUSIC2:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        LD (SAMP),A
-        LD (SCRATCH),A
-        JP $+3             ; 10 T: 197 T + 203 T work line (2-3 T VRAM waits) = 400
-        JP LOWER_WORK
-
-BLANK_WORK_PAT:
-        OUT (06H),A
-        EX AF,AF'
-        LD A,(DUR)
-        DEC A
-        LD (DUR),A
-        INC HL
-        INC DE
-        JR Z,PAT_NEXT
         AND 0FFH
-        AND 0FFH
-        REPT 27            ; 108 T: same 141 T as the PAT_NEXT path
+        REPT 20            ; 87 T: 197 T + 203 T star line (VRAM waits) = 400
         NOP
         ENDR
-        JR PAT_JOIN
-PAT_JOIN:
-        EX AF,AF'
-        JP BLANK_MUSIC2
-PAT_NEXT:
-        LD A,(PAT_I)
-        ADD A,4
-        AND 31
-        LD (PAT_I),A
-        LD H,PATTERN_HI
-        LD L,A
-        LD E,(HL)
-        INC HL
-        LD D,(HL)
-        LD (LSTEP),DE
-        INC HL
-        LD A,(HL)
-        LD (DUR),A
-        JR PAT_JOIN
 
 BLANK_WORK_STAR:
         OUT (06H),A
@@ -269,16 +176,13 @@ BLANK_MUSIC_RESTORE:
         OUT (06H),A
         EXX
         ADD HL,DE
+        ADD IX,BC
         LD A,H
         EXX
         RLCA
         SBC A,A
         AND 7
         LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
         LD A,IXH
         RLCA
         SBC A,A
@@ -287,40 +191,42 @@ BLANK_MUSIC_RESTORE:
         ADD A,A
         ADD A,A
         OR 1
-        LD (SAMP),A
-        LD (SCRATCH),A
-        LD (SCRATCH),A     ; 200 T: BLANK_WORK_RESTORE has no VRAM access
-        JP BLANK_WORK_RESTORE
-
-BLANK_WORK_RESTORE:
-        OUT (06H),A
-        EX AF,AF'
-        LD HL,(FRAMES)
-        INC HL
-        LD (FRAMES),HL
-        LD HL,(SRC)
-        LD D,H
-        LD E,L
-        DEC DE
-        EX AF,AF'
-        REPT 2             ; 95 T; the other 105 T go to FRAME_WAIT
+        AND 0FFH
+        AND 0FFH
+        REPT 19            ; 90 T
         NOP
         ENDR
 
+        ; Load the next scroller feed byte, FEED+(FRAMES & 7), from FEEDTAB.
+BLANK_WORK_RESTORE:
+        OUT (06H),A
+        EX AF,AF'
+        LD A,(FRAMES)
+        INC A
+        LD (FRAMES),A
+        LD L,A
+        LD H,FEEDTAB_HI
+        LD E,(HL)
+        AND 7
+        OR FEED-PATTERN
+        LD L,A
+        LD H,PATTERN_HI
+        LD (HL),E
+        EX AF,AF'
+        LD D,0             ; 106 T: with the 202-T last line, FRAME_WAIT gets 92 T
+
+        ; Lines 0-89: the 16-color banner.
 BANNER_MUSIC1:
         OUT (06H),A
         EXX
         ADD HL,DE
+        ADD IX,BC
         LD A,H
         EXX
         RLCA
         SBC A,A
         AND 7
         LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
         LD A,IXH
         RLCA
         SBC A,A
@@ -329,77 +235,62 @@ BANNER_MUSIC1:
         ADD A,A
         ADD A,A
         OR 2
-        LD (SAMP),A
         LD B,45
-        AND 0FFH
-        REPT 3             ; 12 T
+        LD (SCRATCH),A
+        REPT 15            ; 73 T
         NOP
         ENDR
         JP BANNER_WORK
 
-BANNER_WORK:
-        OUT (06H),A
-        EX AF,AF'
-        EXX
-        DEC B
-        EXX
-        JR Z,BANNER_WORK_ROW
-BANNER_WORK_COPY:
-        LD A,(HL)
-        LD (DE),A
-        INC HL
-        INC DE
-        LD (SRC),HL
-        AND 0FFH
-        AND 0FFH
-        REPT 20            ; 80 T
-        NOP
-        ENDR
-        JR BANNER_WORK_JOIN
-BANNER_WORK_ROW:
-        LD A,(IY+0)
-        LD (DE),A
-        INC IYL
-        LD D,H
-        LD E,L
-        INC HL
-        LD A,D
-        CP 0BCH
-        JR NZ,BANNER_WORK_NOWRAP
-        LD HL,TEXT+1
-        LD DE,TEXT
-        JR BANNER_WORK_MERGE
-BANNER_WORK_NOWRAP:
-        AND 0FFH
-        REPT 5             ; 20 T
-        NOP
-        ENDR
-BANNER_WORK_MERGE:
-        LD (SRC),HL
-        EXX
-        LD B,64
-        EXX
-        AND 0FFH
-        AND 0FFH
-BANNER_WORK_JOIN:
-        EX AF,AF'
-        DEC B
-        JP NZ,BANNER_MUSIC2
-
-LOWER_MUSIC1:
+BANNER_MUSIC2:
         OUT (06H),A
         EXX
         ADD HL,DE
+        ADD IX,BC
         LD A,H
         EXX
         RLCA
         SBC A,A
         AND 7
         LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 2
+        AND 0FFH
+        AND 0FFH
+        REPT 19            ; 90 T
+        NOP
+        ENDR
+
+BANNER_WORK:
+        OUT (06H),A
+        AND 0FFH
+        REPT 42            ; 175 T
+        NOP
+        ENDR
+        DEC B
+        JP NZ,BANNER_MUSIC2
+
+        ; Lines 90-219: 4-color stars. 64 line pairs shift the 8 text rows left
+        ; one pixel, 8 bytes a pair, right to left. RL (HL) moves each byte's top
+        ; bit into the next byte through the carry, which F' keeps across the
+        ; music code. Each row starts with the carry from SLA on its feed byte.
+LOWER_MUSIC1:
+        OUT (06H),A
+        EXX
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
+        EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
         LD A,IXH
         RLCA
         SBC A,A
@@ -408,62 +299,227 @@ LOWER_MUSIC1:
         ADD A,A
         ADD A,A
         OR 1
-        LD (SAMP),A
-        LD B,75
+        LD B,8
+        LD HL,TEXT+511     ; last byte of the bottom text row
+        LD IY,FEED
         AND 0FFH
-        REPT 3             ; 12 T
+        REPT 13            ; 59 T
         NOP
         ENDR
-        JP LOWER_WORK
 
 LOWER_WORK:
         OUT (06H),A
-        EX AF,AF'
-        EXX
-        DEC B
-        EXX
-        JR Z,LOWER_WORK_ROW
-LOWER_WORK_COPY:
-        LD A,(HL)
-        LD (DE),A
-        INC HL
-        INC DE
-        LD (SRC),HL
         AND 0FFH
         AND 0FFH
-        REPT 20            ; 80 T
+        REPT 47            ; 202 T: ROW_MUSIC starts as late as after SCROLL_WORK
         NOP
         ENDR
-        JR LOWER_WORK_JOIN
-LOWER_WORK_ROW:
-        LD A,(IY+0)
-        LD (DE),A
+
+ROW_MUSIC:
+        OUT (06H),A
+        EXX
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
+        EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 1
+        SLA (IY+0)         ; carry = the row's next pixel
         INC IYL
-        LD D,H
-        LD E,L
-        INC HL
-        LD A,D
-        CP 0BCH
-        JR NZ,LOWER_WORK_NOWRAP
-        LD HL,TEXT+1
-        LD DE,TEXT
-        JR LOWER_WORK_MERGE
-LOWER_WORK_NOWRAP:
-        AND 0FFH
-        REPT 5             ; 20 T
+        RL (HL)
+        DEC L
+        LD D,0
+        LD D,0
+        NOP                ; 22 T: 186 T with VRAM waits
+        NOP
+
+ROW_WORK:
+        OUT (06H),A
+        REPT 7
+        RL (HL)
+        DEC L
+        ENDR
+        LD E,7
+        REPT 7             ; 28 T: 200 T with VRAM waits
         NOP
         ENDR
-LOWER_WORK_MERGE:
-        LD (SRC),HL
+
+SCROLL_MUSIC:
+        OUT (06H),A
+        EX AF,AF'          ; keep the carry in F'
         EXX
-        LD B,64
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
         EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 1
+        LD C,A
+        EX AF,AF'          ; carry back, A = the old sample
+        LD A,C
+        REPT 3
+        RL (HL)
+        DEC L
+        ENDR
+        LD D,0             ; 200 T with VRAM waits
+
+SCROLL_WORK:
+        OUT (06H),A
+        REPT 4
+        RL (HL)
+        DEC L
+        ENDR
+        RL (HL)
+        DEC HL             ; row 4 starts a page
+        LD D,0
+        REPT 14            ; 63 T: 200 T with VRAM waits
+        NOP
+        ENDR
+        DEC E
+        JP NZ,SCROLL_MUSIC
+        DEC B              ; 14 T more on the way to the next row
+        JP NZ,ROW_MUSIC
+
+        ; Lines 220-231: 4-color stars and the bar.
+TAIL_MUSIC:
+        OUT (06H),A
+        EXX
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
+        EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 1
+        REPT 19            ; 76 T: 186 T after the 14-T loop exit
+        NOP
+        ENDR
+        OUT (06H),A
+        LD (SCRATCH),A
+        REPT 44            ; 189 T
+        NOP
+        ENDR
+
+        REPT 5
+        OUT (06H),A
+        EXX
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
+        EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 1
         AND 0FFH
         AND 0FFH
-LOWER_WORK_JOIN:
-        EX AF,AF'
-        DEC B
-        JP NZ,LOWER_MUSIC2
+        REPT 19            ; 90 T
+        NOP
+        ENDR
+        OUT (06H),A
+        LD (SCRATCH),A
+        REPT 44            ; 189 T
+        NOP
+        ENDR
+        ENDR
+
+        ; Lines 232-239: the scroller in 2-color mode.
+TEXT_MUSIC:
+        REPT 3
+        OUT (06H),A
+        EXX
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
+        EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 0
+        AND 0FFH
+        AND 0FFH
+        REPT 19            ; 90 T
+        NOP
+        ENDR
+        OUT (06H),A
+        LD (SCRATCH),A
+        REPT 44            ; 189 T
+        NOP
+        ENDR
+        ENDR
+        OUT (06H),A
+        EXX
+        ADD HL,DE
+        ADD IX,BC
+        LD A,H
+        EXX
+        RLCA
+        SBC A,A
+        AND 7
+        LD C,A
+        LD A,IXH
+        RLCA
+        SBC A,A
+        AND 7
+        ADD A,C
+        ADD A,A
+        ADD A,A
+        OR 0
+        AND 0FFH
+        AND 0FFH
+        REPT 19            ; 90 T
+        NOP
+        ENDR
+        OUT (06H),A
+        AND 0FFH
+        REPT 46            ; 191 T: FRAME_WAIT starts 62,708 T after FRAME_SYNCED
+        NOP
+        ENDR
 
 BLANK_MUSIC1:
         EX AF,AF'
@@ -472,21 +528,20 @@ FRAME_WAIT:
         AND 10H
         JP NZ,FRAME_WAIT
         EX AF,AF'
+
+        ; Lines 240-241: sync to the frame and step the tune.
 FRAME_SYNCED:
         OUT (06H),A        ; every later OUT (06H) is a whole number of lines after this
         OUT (07H),A        ; acknowledge the request after the mode write, keeping it in hblank
         EXX
         ADD HL,DE
+        ADD IX,BC
         LD A,H
         EXX
         RLCA
         SBC A,A
         AND 7
         LD C,A
-        PUSH DE
-        LD DE,(LSTEP)
-        ADD IX,DE
-        POP DE
         LD A,IXH
         RLCA
         SBC A,A
@@ -495,27 +550,57 @@ FRAME_SYNCED:
         ADD A,A
         ADD A,A
         OR 1
-        LD (SAMP),A
         LD B,35
-        AND 0FFH           ; 12 T less than the other MUSIC1 lines: BLANK_WORK_PAT is 12 T longer
+        LD (SCRATCH),A
+        REPT 11            ; 57 T: 195 T + 205 T pattern line = 400
+        NOP
+        ENDR
         JP BLANK_WORK_PAT
+
+BLANK_WORK_PAT:
+        OUT (06H),A
+        EX AF,AF'
+        LD A,(DUR)
+        DEC A
+        LD (DUR),A
+        JR Z,PAT_NEXT
+        AND 0FFH
+        REPT 30            ; 127 T: same 146 T as the PAT_NEXT path
+        NOP
+        ENDR
+        JR PAT_JOIN
+PAT_JOIN:
+        EX AF,AF'
+        JP BLANK_MUSIC2
+PAT_NEXT:
+        LD A,(PAT_I)
+        ADD A,4
+        AND 31
+        LD (PAT_I),A
+        LD H,PATTERN_HI
+        LD L,A
+        LD E,(HL)
+        INC L
+        LD D,(HL)
+        INC L
+        LD A,(HL)
+        LD (DUR),A
+        PUSH DE
+        EXX
+        POP BC
+        EXX
+        JR PAT_JOIN
 
 SCRATCH:
         DB 0
-SAMP:
-        DB 0
-LSTEP:
-        DW 0
 DUR:
         DB 0
 PAT_I:
         DB 0
-SRC:
-        DW 0
 STAR_P:
         DW 0
 FRAMES:
-        DW 0
+        DB 0
 
         ASSERT $ <= 6000H, "code and variables overlap PATTERN"
         DS 6000H-$
@@ -544,16 +629,18 @@ PATTERN:
         DW 4389
         DB 24
         DB 0
-        ASSERT $ <= 6100H, "PATTERN overlaps STARS"
+FEED:
+        DS 8
+        ASSERT $ <= 6100H, "PATTERN and FEED overlap STARS"
         DS 6100H-$
 STARS:
         ; {{STARS}}
-        ASSERT $ <= 6200H, "STARS overlaps SCROLL"
+        ASSERT $ <= 6200H, "STARS overlaps FEEDTAB"
         DS 6200H-$
-SCROLL:
-        ; {{SCROLL}}
+FEEDTAB:
+        ; {{FEED}}
 BANNER:
         ; {{BANNER}}
         ASSERT $ <= 7E00H, "intro collides with the stack at 7E00H"
-        ASSERT BANNER-SCROLL = 256, "scroll stream must be 256 bytes for INC IYL"
+        ASSERT BANNER-FEEDTAB = 256, "the feed table is indexed by the 8-bit frame counter"
         ASSERT $-BANNER = 5760, "banner must be 90 lines of 64 bytes"

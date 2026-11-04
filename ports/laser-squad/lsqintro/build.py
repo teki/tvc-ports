@@ -37,22 +37,31 @@ def db_lines(data: bytes) -> str:
     return "\n".join(rows)
 
 
-def scroll_bytes() -> bytes:
+def feed_bytes() -> bytes:
+    """Return the scroller's 256-entry feed table, indexed by the frame counter.
+
+    Each frame shifts every text row left one pixel and takes the new right-hand
+    pixel from bit 7 of that row's feed byte, with SLA: FEED+0 feeds row 7 and
+    FEED+7 row 0. Before shifting, frame k reloads FEED+(k & 7) from entry k,
+    so entry k holds its row's pixels for frames k to k+7, frame k in bit 7.
+    Each font column lasts two frames, keeping the 4-color scroller's glyph
+    width in 2-color pixels. Frame 1 starts in the trailing spaces, so the
+    feed bytes may start as zero.
+    """
     rom = rom_path().read_bytes()
     message = "HAUNTED CASTLE  "
     if len(message) != 16:
         raise SystemExit(f"message is {len(message)} chars, need 16")
+    glyphs = [rom[FONT + ord(ch) * 10 : FONT + ord(ch) * 10 + 8] for ch in message]
+
+    def pixel(row: int, frame: int) -> int:
+        column = (frame + 14 * 16 - 1) % 256
+        return glyphs[column // 16][row] >> (7 - column % 16 // 2) & 1
+
     out = bytearray()
-    for ch in message:
-        glyph = rom[FONT + ord(ch) * 10 : FONT + ord(ch) * 10 + 8]
-        for half in (0, 1):
-            for row in glyph:
-                if half == 0:
-                    out.append(row & 0xF0)
-                else:
-                    out.append((row & 0x0F) << 4)
-    if len(out) != 256:
-        raise SystemExit(f"scroll stream is {len(out)}")
+    for frame in range(256):
+        row = 7 - (frame & 7)
+        out.append(sum(pixel(row, frame + j) << (7 - j) for j in range(8)))
     return bytes(out)
 
 
@@ -84,7 +93,7 @@ def source() -> str:
         raise SystemExit(f"banner.tvc is {len(banner)} bytes, need 5760")
     replacements = {
         "; {{STARS}}": db_lines(star_bytes()),
-        "; {{SCROLL}}": db_lines(scroll_bytes()),
+        "; {{FEED}}": db_lines(feed_bytes()),
         "; {{BANNER}}": db_lines(banner),
     }
     for marker, block in replacements.items():

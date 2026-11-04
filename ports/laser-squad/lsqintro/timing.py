@@ -37,8 +37,19 @@ PORT = 8782
 FRAME = 62800
 FRAMES = 300
 LINE_STEPS = 150
-SECTIONS = ("BANNER_MUSIC2", "LOWER_MUSIC2", "BLANK_MUSIC2", "BLANK_MUSIC_RESTORE")
-LINE_SUFFIXES = ("MUSIC1", "MUSIC2", "WORK", "WORK_PAT", "WORK_STAR", "WORK_RESTORE", "MUSIC_RESTORE")
+SECTIONS = ("BANNER_MUSIC2", "LOWER_MUSIC1", "SCROLL_MUSIC", "BLANK_MUSIC2", "BLANK_MUSIC_RESTORE")
+LINE_SUFFIXES = ("MUSIC", "MUSIC1", "MUSIC2", "WORK", "WORK_PAT", "WORK_STAR", "WORK_RESTORE", "MUSIC_RESTORE")
+# Labelled OUT (06H) lines and the screen lines they start. Line 220 and the
+# text rows' lines 92 + 16 * row start about 14 T late, after a loop exit;
+# FRAME_WAIT (line 240) should start 1 T late, 62,708 T after FRAME_SYNCED.
+LINE_STARTS = {
+    "BANNER_MUSIC1": [0],
+    "LOWER_MUSIC1": [90],
+    "ROW_MUSIC": [92 + 16 * row for row in range(8)],
+    "TAIL_MUSIC": [220],
+    "TEXT_MUSIC": [232],
+    "BLANK_MUSIC1": [240],
+}
 # Palette entries 0-3 as rendered; any other color comes from 16-color mode.
 FOUR_COLOR = {(0, 0, 0), (255, 255, 255), (0, 0, 127), (0, 0, 255)}
 
@@ -118,6 +129,37 @@ def line_intervals(dbg: Debugger, sym: dict[str, int]) -> collections.Counter:
     return found
 
 
+def line_starts(dbg: Debugger, sym: dict[str, int], frames: int = 4) -> collections.Counter:
+    """Count how far each LINE_STARTS line starts from line 0 plus 200 T a line."""
+    targets = {sym[name]: (name, lines) for name, lines in LINE_STARTS.items()}
+    for addr in targets:
+        dbg(cmd="breakpoint_add", addr=addr)
+    dbg(cmd="continue")
+    found: collections.Counter = collections.Counter()
+    base = None
+    seen: collections.Counter = collections.Counter()
+    done = 0
+    while done < frames:
+        dbg.wait_event()
+        status = dbg(cmd="status")
+        name, lines = targets[status["pc"]]
+        if name == "BANNER_MUSIC1":
+            base = status["cycles"]
+            seen.clear()
+        elif base is not None:
+            line = lines[seen[name]]
+            seen[name] += 1
+            found[(line, name, status["cycles"] - base - 200 * line)] += 1
+            if name == "BLANK_MUSIC1":
+                done += 1
+        dbg(cmd="continue")
+    dbg(cmd="pause")
+    for addr in targets:
+        dbg(cmd="breakpoint_remove", addr=addr)
+    dbg.events.clear()
+    return found
+
+
 def frame_periods(dbg: Debugger, addr: int) -> list[int]:
     dbg(cmd="breakpoint_add", addr=addr)
     dbg(cmd="continue")
@@ -160,6 +202,10 @@ def main() -> None:
             print("T-states from one OUT (06H) line to the next:")
             for (start, end, cycles), count in sorted(line_intervals(dbg, sym).items()):
                 print(f"  {start:20} -> {end:20} {cycles:4}  x{count}")
+
+            print("Line starts against line 0 + 200 T a line:")
+            for (line, name, late), count in sorted(line_starts(dbg, sym).items()):
+                print(f"  line {line:3} {name:20} {late:+4} T  x{count}")
 
             hits = frame_periods(dbg, sym["FRAME_SYNCED"])
             periods = collections.Counter(b - a for a, b in zip(hits, hits[1:]))
