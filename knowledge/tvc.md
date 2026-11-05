@@ -20,6 +20,15 @@ loader and should be rechecked when another TVC ROM/DOS version matters:
   used `50H`.
 - Porting code must set the complete device/function state deliberately rather
   than inherit cassette input state.
+- `LOAD "*"` loads the first file in directory order, that is, the order the
+  files were written to the disk, not the alphabetically first one. With
+  `INTRO.CAS` written before `EXP.CAS`, VT-DOS loaded `INTRO.CAS`.
+- A machine-code program loaded as a BASIC program (`rtvc-asm` `BASIC_START`)
+  can chain to the next program on the disk. Make its line
+  `10 C=USR(6704):LOAD"NAME"`, and have the code return from `USR` with
+  BASIC's registers, stack, paging and `0038H` entry restored. An autorun
+  `NAME.CAS` then starts. Laser Squad's intro does this to start
+  `LOADER.CAS`.
 
 Relevant extension-ROM entry points identified in the current TVC 1.2 work:
 

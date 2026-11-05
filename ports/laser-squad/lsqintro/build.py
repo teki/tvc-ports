@@ -17,10 +17,11 @@ from rtvc import find_runtime_root, find_tool, parse_rtvc_toml, run_tool
 
 BUILD_DIR = ROOT / "build"
 DIST_DIR = ROOT / "dist"
-GENERATED_ASM = BUILD_DIR / "intro.gen.asm"
-INTRO_TOML = BUILD_DIR / "intro.toml"
-INTRO_SYM = BUILD_DIR / "intro.sym"
-INTRO_CAS = DIST_DIR / "intro.cas"
+LOAD_ADDR = 0x19EF  # BASIC program start: BASIC_START's line, then the code
+CODE_ADDR = 0x1A30  # START, called by the line's USR(6704)
+# The intro returns from USR when Space is pressed, and the line goes on to
+# load the game's loader from the same disk.
+BASIC_LINE = '10 C=USR(6704):LOAD"LOADER"'
 ROM_NAME = "TVC12_D4.64K"
 FONT = 0x474
 
@@ -169,28 +170,59 @@ def source() -> str:
     return text
 
 
-def assemble(fmt: str, output: Path) -> None:
-    run_tool("rtvc-asm", ["--format", fmt, GENERATED_ASM, "-o", output])
+def basic_line(build_dir: Path) -> bytes:
+    """Tokenise BASIC_LINE, with the program's terminating zero byte."""
+    bas = build_dir / "intro-line.bas"
+    tokens = build_dir / "intro-line.bin"
+    bas.write_text(BASIC_LINE + "\n", encoding="ascii")
+    run_tool("rtvc-basic", ["--format", "bin", bas, "-o", tokens])
+    data = tokens.read_bytes()
+    if data[-2:] != b"\xff\x00" or len(data) > CODE_ADDR - LOAD_ADDR:
+        raise SystemExit(f"unexpected tokenised line {data.hex(' ')}")
+    return data
 
 
-def main() -> None:
-    BUILD_DIR.mkdir(exist_ok=True)
-    DIST_DIR.mkdir(exist_ok=True)
-    GENERATED_ASM.write_text(source(), encoding="utf-8")
-    assemble("cas", INTRO_CAS)
-    assemble("toml", INTRO_TOML)
-    doc = parse_rtvc_toml(INTRO_TOML)
+def patch_basic_line(cas_path: Path, line: bytes) -> None:
+    """Replace BASIC_START's line with BASIC_LINE, padded with zeros to START."""
+    cas = bytearray(cas_path.read_bytes())
+    payload = 0x90  # the TVC CAS payload follows the 128-byte and 16-byte headers
+    stub = cas[payload : payload + CODE_ADDR - LOAD_ADDR]
+    if b"USR" not in stub or any(stub[stub.index(b"\xff\x00") + 2 :]):
+        raise SystemExit("BASIC_START's line is not where it was expected")
+    cas[payload : payload + len(stub)] = line.ljust(len(stub), b"\x00")
+    cas_path.write_bytes(cas)
+
+
+def build(build_dir: Path = BUILD_DIR, dist_dir: Path = DIST_DIR) -> Path:
+    """Assemble the intro into dist_dir/intro.cas and return its path."""
+    build_dir.mkdir(parents=True, exist_ok=True)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    generated = build_dir / "intro.gen.asm"
+    toml = build_dir / "intro.toml"
+    cas = dist_dir / "intro.cas"
+    generated.write_text(source(), encoding="utf-8")
+    run_tool("rtvc-asm", ["--format", "cas", generated, "-o", cas])
+    run_tool("rtvc-asm", ["--format", "toml", generated, "-o", toml])
+    doc = parse_rtvc_toml(toml)
     segments = doc["segments"]
     if len(segments) != 1:
         raise SystemExit(f"expected one segment, got {len(segments)}")
     segment = segments[0]
-    if segment["addr"] != 0x19EF:
+    if segment["addr"] != LOAD_ADDR:
         raise SystemExit(f"segment starts at {segment['addr']:04X}")
     end = doc["next_addr"]
     symbols = {name.lower(): value for name, value in doc["symbols"].items()}
+    if symbols["start"] != CODE_ADDR:
+        raise SystemExit(f"START is at {symbols['start']:04X}, USR calls {CODE_ADDR:04X}")
+    patch_basic_line(cas, basic_line(build_dir))
     lines = [f"{name:24} ${value:04X}" for name, value in sorted(symbols.items(), key=lambda kv: kv[1])]
-    INTRO_SYM.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{INTRO_CAS.relative_to(ROOT)} ${segment['addr']:04X}-${end - 1:04X}")
+    (build_dir / "intro.sym").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{cas} ${segment['addr']:04X}-${end - 1:04X}")
+    return cas
+
+
+def main() -> None:
+    build()
 
 
 if __name__ == "__main__":

@@ -30,6 +30,9 @@
         ; the line-239 handler increments, then steps the tune, moves the
         ; stars and shifts the text while the border and banner are shown.
         ;
+        ; Space ends the intro: EXIT puts back what START saved and returns
+        ; from USR, and the BASIC line goes on to LOAD"LOADER".
+        ;
         ; One frame: 157 samples of 400 T (62,800 T, 314 lines).
         ;
         ;   line 239  CUR16: 16-color, load the tune's steps, count the frame; 82 ticks
@@ -63,7 +66,39 @@
         ; Set up the hardware, draw the static picture, then enter the loop.
         ; ------------------------------------------------------------------
 START:
+        ; Save BASIC's state on its own stack, for the return when Space is
+        ; pressed: every register (the handlers use the shadow set, IX and
+        ; IY), the firmware's IM 1 entry at 0038H and the cursor address,
+        ; which places the firmware's 50 Hz cursor interrupt.
         DI
+        PUSH AF
+        PUSH BC
+        PUSH DE
+        PUSH HL
+        PUSH IX
+        PUSH IY
+        EXX
+        PUSH BC
+        PUSH DE
+        PUSH HL
+        EXX
+        EX AF,AF'
+        PUSH AF
+        EX AF,AF'
+        LD (BASIC_SP),SP
+        LD HL,(0038H)
+        LD (SAVED_IRQ),HL
+        LD A,(003AH)
+        LD (SAVED_IRQ+2),A
+        LD A,14
+        OUT (70H),A
+        IN A,(71H)
+        LD (SAVED_CURSOR+1),A      ; R14, the high byte
+        LD A,15
+        OUT (70H),A
+        IN A,(71H)
+        LD (SAVED_CURSOR),A        ; R15, the low byte
+
         LD SP,7E00H
         LD A,50H
         OUT (02H),A                ; paging: RAM at 0000H, video RAM at 8000H-BFFFH
@@ -193,6 +228,16 @@ MAIN_WAIT:
         CP (HL)
         JR Z,MAIN_WAIT             ; until CUR16 counts a frame
 
+        ; Space ends the intro: keyboard row 7, bit 5, active low. The top
+        ; half of port 03H keeps the firmware's value from its mirror.
+        LD A,(0B11H)
+        AND 0F0H
+        OR 07H
+        OUT (03H),A
+        IN A,(58H)
+        BIT 5,A
+        JP Z,EXIT
+
         ; Load the next scroller feed byte into FEED+(FRAMES & 7) from
         ; FEEDTAB, one entry a frame, round and round. Each FEED byte
         ; supplies eight frames of new pixels to one text row, so one reload
@@ -306,6 +351,80 @@ TUNE_STEP:
         LD (NEXT_MELODY),BC
         RET
 
+        ; Space: put the machine back as BASIC left it and return from
+        ; USR. The BASIC line then goes on to LOAD"LOADER" (see build.py).
+EXIT:
+        DI
+        LD A,(0B12H)
+        OUT (05H),A                ; sound port: the timer interrupt off
+        LD A,(0B13H)
+        OUT (06H),A                ; BASIC's mode, DAC silent
+        OUT (07H),A                ; drop a pending request
+        LD A,14
+        OUT (70H),A
+        LD A,(SAVED_CURSOR+1)
+        OUT (71H),A
+        LD A,15
+        OUT (70H),A
+        LD A,(SAVED_CURSOR)
+        OUT (71H),A                ; the firmware's cursor interrupt again
+        ; The firmware keeps no copy of the palette: BASIC's boot colors.
+        XOR A
+        OUT (60H),A                ; black
+        LD A,50H
+        OUT (61H),A                ; bright green
+        LD A,44H
+        OUT (62H),A                ; bright red
+        LD A,41H
+        OUT (63H),A                ; bright blue
+        ; Blank the screen in BASIC's paper color 0.
+        LD HL,8000H
+        LD DE,8001H
+        LD BC,SCREEN_END-8000H-1
+        XOR A
+        LD (HL),A
+        LDIR
+        LD HL,(SAVED_IRQ)
+        LD (0038H),HL
+        LD A,(SAVED_IRQ+2)
+        LD (003AH),A               ; the firmware's IM 1 entry
+        ; Wait for Space to be released, so BASIC does not read it.
+EXIT_RELEASE:
+        LD A,(0B11H)
+        AND 0F0H
+        OR 07H
+        OUT (03H),A
+        IN A,(58H)
+        BIT 5,A
+        JR Z,EXIT_RELEASE
+        LD A,(0B11H)
+        OUT (03H),A
+        LD A,(0003H)
+        OUT (02H),A                ; BASIC's paging
+        LD SP,(BASIC_SP)
+        EX AF,AF'
+        POP AF
+        EX AF,AF'
+        EXX
+        POP HL
+        POP DE
+        POP BC
+        EXX
+        POP IY
+        POP IX
+        POP HL
+        POP DE
+        POP BC
+        POP AF
+        EI
+        RET
+
+BASIC_SP:                          ; BASIC's stack, with its registers
+        DW 0
+SAVED_IRQ:                         ; the firmware's 3 bytes at 0038H
+        DS 3
+SAVED_CURSOR:                      ; the firmware's CRTC cursor address
+        DW 0
 STAR_P:                            ; the next star's entry in STARS
         DW 0
 TICKS:                             ; frames left in the current tune step

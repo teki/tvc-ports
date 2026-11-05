@@ -5,6 +5,7 @@
 """Build the Laser Squad TVC disk image from tracked sources."""
 
 import argparse
+import importlib.util
 import pathlib
 import sys
 
@@ -36,6 +37,8 @@ from prepare import fan_snapshots, prepare as prepare_sources, source_cdt
 
 
 SRC_DIR = PORT_ROOT / "src"
+INTRO_DIR = PORT_ROOT / "lsqintro"
+INTRO_DISK_NAME = "INTRO.CAS"  # first on the disk, so LOAD"*" picks it
 SOURCES_DIR = PORT_ROOT / "sources"
 WORK_DIR = PORT_ROOT / "build"
 OUT_DIR = PORT_ROOT / "dist"
@@ -340,6 +343,16 @@ def write_hidden_video_toml():
     )
 
 
+def build_intro(build_dir):
+    """Build lsqintro/ (its own build.py) into build_dir/intro/intro.cas."""
+    spec = importlib.util.spec_from_file_location(
+        "lsqintro_build", INTRO_DIR / "build.py")
+    intro = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(intro)
+    intro_dir = build_dir / "intro"
+    return intro.build(intro_dir, intro_dir)
+
+
 def build(build_dir, out_dir):
     global WORK_DIR, OUT_DIR, DISK
     global LOADER_CAS, FIRST_BLOCK_CAS, SECOND_BLOCK_CAS
@@ -417,9 +430,15 @@ def build(build_dir, out_dir):
     if second_block_bin.stat().st_size != second_block_size:
         raise ValueError("patched LSCODE size changed")
 
+    intro_cas = build_intro(WORK_DIR)
+
     if DISK.exists():
         DISK.unlink()
     run("rtvc-dsk", ["new720", str(DISK)])
+    run(
+        "rtvc-dsk",
+        ["put", f"{DISK}:{INTRO_DISK_NAME}", str(intro_cas)],
+    )
     run(
         "rtvc-dsk",
         ["put", f"{DISK}:LOADER.CAS", str(LOADER_CAS)],

@@ -251,8 +251,22 @@ def scenario_sources():
     return sources
 
 
-def expected_sizes(scenario_ids):
+def check_intro(path: Path) -> int:
+    """Check the intro's CAS and return its size on the disk."""
+    cas = read_tvc_cas(path)
+    if cas.file_type != 1 or not cas.auto_run or cas.load_address != 0x19EF:
+        raise ValueError("INTRO.CAS has unexpected TVC metadata")
+    stub = cas.payload[:0x1A30 - 0x19EF]
+    if b'USR\x966704\x95' not in stub or b'\xe8"LOADER"\xff\x00' not in stub:
+        raise ValueError("INTRO.CAS BASIC line does not USR(6704) and LOAD\"LOADER\"")
+    if cas.payload[len(stub)] != 0xF3:
+        raise ValueError("INTRO.CAS code does not start with DI at 1A30H")
+    return 144 + len(cas.payload)
+
+
+def expected_sizes(scenario_ids, intro_size):
     sizes = dict(EXPECTED_PATCHED_SIZES)
+    sizes[laser_build.INTRO_DISK_NAME] = intro_size
     for scenario_id in scenario_ids:
         sizes[f"L{scenario_id:02X}.CAS"] = 144 + 0x49DF
         sizes[f"G{scenario_id:02X}.CAS"] = 144 + LARGE_LOW_SIZE + LARGE_HIGH_SIZE
@@ -502,12 +516,15 @@ def verify():
             capture_output=True,
         )
         entries = parse_directory(result.stdout)
-        sizes = expected_sizes(scenarios)
+        sizes = expected_sizes(
+            scenarios, check_intro(build_dir / "intro" / "intro.cas"))
         if entries != sizes:
             raise ValueError(
                 f"unexpected DSK directory\nexpected: {sizes}\n"
                 f"found: {entries}"
             )
+        if next(iter(entries)) != laser_build.INTRO_DISK_NAME:
+            raise ValueError("INTRO.CAS is not first, so LOAD\"*\" would not pick it")
 
         print(f"verified {len(EXPECTED_PATCHED_CAS)} patched CAS hashes")
         print(f"verified {scenario_files} scenario CAS payloads against the TAP and snapshots")

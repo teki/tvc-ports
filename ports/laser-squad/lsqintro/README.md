@@ -4,12 +4,22 @@ A split-mode TVC intro: a 16-color banner over a 4-color star field and a
 2-color ROM-font scroller that moves one pixel a frame, with a two-voice DAC
 synth riff, all driven by interrupts.
 
+It is the first file on the Laser Squad disk, so `load "*"` starts it. Space
+ends it. The intro restores what BASIC had: registers, stack, paging, the
+firmware's IM 1 entry at `0038H`, the CRTC cursor (the firmware's 50 Hz
+interrupt), the sound ports and mode from their mirrors. It also restores the
+boot palette (00H, 50H, 44H, 41H) on a blank screen, then returns from `USR`.
+`build.py` replaces `BASIC_START`'s line with `10 C=USR(6704):LOAD"LOADER"`,
+so BASIC goes on to load the game. `../build.py` builds the intro and writes
+it to the disk as `INTRO.CAS`, before the game's files.
+
 - `intro.asm`: interrupt-driven source; `build.py` fills its `{{...}}` data markers.
 - `banner.tvc`: 5,760-byte 16-color banner (90 lines of 64 bytes): a space
   marine firing a laser at a combat robot. `banner.py` draws it (and
   `build/banner-preview.png`); run it again after changing the drawing.
 - `build.py`: generates `build/intro.gen.asm`, assembles `dist/intro.cas`,
-  and writes `build/intro.toml` and `build/intro.sym`.
+  patches its BASIC line with `rtvc-basic`, and writes `build/intro.toml` and
+  `build/intro.sym`. `build(build_dir, dist_dir)` is what the disk build calls.
 - `run.py`: starts headless rtvc with `dist/intro.cas`, saves two screenshots
   to `build/shots/`, and prints the frame counter and screen bands.
 - `timing.py`: measures when each cursor interrupt's mode write lands and how
@@ -39,7 +49,7 @@ Port `06H` holds both the video mode (bits 0–1) and the 4-bit DAC sample
   retargeted by its low byte.
 
 A frame has 157 samples, as before. The main loop waits for the frame counter
-that the line-239 handler increments, then reloads a feed byte, steps the
+that the line-239 handler increments, checks Space, then reloads a feed byte, steps the
 tune, makes 35 star moves and shifts the 512 text bytes left one pixel with
 `RL (HL)`. It is done by about line 102, long before the text is shown again.
 

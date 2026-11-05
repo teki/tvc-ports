@@ -1346,3 +1346,15 @@ The Melter Squad's 2048-entry unit table comes from a large row index in
 its `B71CH` rows; only the reachable rows matter at run time. `verify.py`
 checks that every descriptor of a derived Gxx draws either a donor CPC tile or
 its exact Spectrum conversion.
+
+### Intro on the disk (2026-11-05)
+
+At the user's request the disk starts with a new TVC intro, `INTRO.CAS` from
+`lsqintro/`. The game's own file names are unchanged. `build.py` writes the
+intro first because `load "*"` takes the first file in directory order, not
+in alphabetical order (`EXP.CAS` would come first). The intro's BASIC line is
+`10 C=USR(6704):LOAD"LOADER"`. On Space the intro restores BASIC's state and
+returns from `USR`, and the autorun `LOADER.CAS` starts as before. The loader
+needs no changes: LS1 sets its own palette and mode. The run is recorded in
+`validation.md` under Intro Chaining.
+

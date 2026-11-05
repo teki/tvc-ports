@@ -6,6 +6,10 @@ The port is disk-based. It builds an autorun `LOADER.CAS`, two initial program
 files, one unchanged payload file for each later multi-load, and one matching
 offline-converted native graphics file into a 720 KiB TVC DSK image.
 
+The disk's first file is `INTRO.CAS`, a new TVC intro built from
+[lsqintro/](lsqintro/README.md), so `load "*"` starts it. Space ends the
+intro and loads `LOADER.CAS`; `load "loader"` skips the intro.
+
 ## Scenarios
 
 The scenario menu keeps the original five options. Option 5, EXPANSION, which

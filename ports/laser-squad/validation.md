@@ -17,7 +17,10 @@ The command:
 4. checks the three patched CAS hashes and the loader-resident converted font;
 5. compares all four complete scenario CAS payloads with their exact TAP blocks
    and all four native graphics files with fresh offline conversions; and
-6. checks every filename and size in the generated 11-file DSK directory.
+6. checks that `INTRO.CAS` is an autorun BASIC file whose line calls
+   `USR(6704)` and then `LOAD"LOADER"`; and
+7. checks every filename and size in the generated DSK directory, with
+   `INTRO.CAS` first so that `load "*"` picks it.
 
 It leaves no generated build output in the port. On the first run it populates
 the ignored source-download cache.
@@ -38,7 +41,8 @@ rtvc -d dist/lasersqd_tvc.dsk -d dist/lasersqd_tvc.dsk \
   ../../../rtvc/snapshots/boot12dos.rtvcsnap.zip
 ```
 
-At the BASIC prompt enter `load "*"` and press Return.
+At the BASIC prompt enter `load "*"` and press Return. The intro starts;
+press Space to load the game. `load "loader"` skips the intro.
 
 For debugger automation, use the shared
 [TVC BASIC screen-character injection procedure](../../knowledge/tvc.md#basic-retained-screen-characters-and-command-injection).
@@ -46,7 +50,7 @@ Do not synthesize the command as a sequence of key events.
 
 ## Known-good Emulator Scenario
 
-1. Boot/load the generated DSK.
+1. Boot/load the generated DSK, and press Space in the intro.
 2. Confirm the initial questions draw correctly.
 3. Enter the player count and player setup.
 4. Confirm the shopping screen draws without corruption.
@@ -392,3 +396,18 @@ Not yet exercised: saving from an expansion in play, and playing any expansion
 past deployment.
 - With the borrowed CPC tiles, all eight derived scenarios (`6AH-71H`)
   reached deployment with their maps drawn in the donor palettes.
+
+## Intro Chaining
+
+On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,
+`load "*"` injected, warp while loading) checked:
+
+- `load "*"` loaded `INTRO.CAS`, although `EXP.CAS` comes first
+  alphabetically, and the intro showed the banner, stars and scroller;
+- after Space was held for 5 frames, the screen was blank and BASIC was
+  running again, with SP back near BASIC's `1698H`;
+- BASIC's `LOAD"LOADER"` then started the loader, and the game reached the
+  `WHICH SCENARIO ?` menu.
+
+`lsqintro/timing.py` gave the same results as before the change.
+
