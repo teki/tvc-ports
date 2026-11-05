@@ -27,12 +27,12 @@
         ;   interrupt off, so that tick cannot delay the mode switch.
         ;
         ; The main loop is ordinary code. It waits for the frame counter that
-        ; the line-239 handler increments, then moves the stars and shifts
-        ; the text while the border and banner are shown.
+        ; the line-239 handler increments, then steps the tune, moves the
+        ; stars and shifts the text while the border and banner are shown.
         ;
         ; One frame: 157 samples of 400 T (62,800 T, 314 lines).
         ;
-        ;   line 239  CUR16: 16-color, step the tune, count the frame; 82 ticks
+        ;   line 239  CUR16: 16-color, load the tune's steps, count the frame; 82 ticks
         ;   line  91  CUR4:  4-color; 69 ticks
         ;   line 231  CUR2:  2-color; 3 ticks
         ;
@@ -40,21 +40,22 @@
         ; touch them):
         ;
         ;   AF'      the last sample and mode written to port 06H
-        ;   HL', DE' voice 1: phase and step (BASS)
-        ;   IX, BC'  voice 2: phase and step (from PATTERN)
+        ;   HL', DE' voice 1, the bass: phase and step (from TUNE)
+        ;   IX, BC'  voice 2, the melody: phase and step (from TUNE)
         ;   IYL      the current mode bits, ORed into every sample
         ;   IYH      ticks left before the next cursor interrupt
 
         BASIC_START
 
-        BASS EQU 549               ; voice 1's phase step: a fixed bass note
         TEXT EQU 0BA00H            ; video RAM of line 232, the first text row
         LINE90 EQU 9680H           ; video RAM of line 90, below the banner
         SCREEN_END EQU 0BC00H      ; end of the 240-line, 64-byte-a-line screen
         BAR EQU 0B940H             ; line 229; lines 230-231 stay black
         ISR_PAGE EQU 6000H         ; page of the interrupt handlers
-        PATTERN_HI EQU 61H         ; page of PATTERN and FEED
-        FEEDTAB_HI EQU 63H         ; page of FEEDTAB
+        NOTES_HI EQU 61H           ; page of NOTES and FEED
+        TUNE_HI EQU 63H            ; page of TUNE
+        FEEDTAB_HI EQU 64H         ; page of FEEDTAB
+        TEMPO EQU 5                ; frames a TUNE step (a 16th note, 150 bpm)
         TIMER_ON EQU 2FH           ; port 05H: divisor bits 8-11, timer interrupt on
         TIMER_OFF EQU 0FH          ; the same with the timer interrupt off
         STAR_MOVES EQU 35          ; star moves a frame
@@ -156,14 +157,15 @@ PLOT_STARS:
         LD (STAR_P),HL
         LD IX,0                    ; voice 2 phase
         XOR A
-        LD (PAT_I),A               ; first PATTERN entry
         LD (FRAMES),A
-        LD A,(PATTERN+2)
-        LD (DUR),A                 ; its length in frames
+        LD A,0FEH
+        LD (PAT_I),A               ; the first step moves on to TUNE+0
+        LD A,1
+        LD (TICKS),A               ; and comes on the first frame
         EXX
         LD HL,0                    ; voice 1 phase
-        LD DE,BASS                 ; voice 1 step
-        LD BC,(PATTERN)            ; voice 2 step
+        LD DE,0                    ; voice 1 step: silent until then
+        LD BC,0                    ; voice 2 step
         EXX
         XOR A
         EX AF,AF'                  ; no sample yet
@@ -199,10 +201,12 @@ MAIN_WAIT:
         LD H,FEEDTAB_HI
         LD E,(HL)                  ; E = FEEDTAB+FRAMES
         AND 7
-        OR FEED-PATTERN
+        OR FEED-NOTES
         LD L,A
-        LD H,PATTERN_HI            ; HL = FEED+(FRAMES & 7)
+        LD H,NOTES_HI              ; HL = FEED+(FRAMES & 7)
         LD (HL),E
+
+        CALL TUNE_STEP
 
         ; Erase a star, move it one byte (four pixels) left, wrapping within
         ; its line, and draw it again. STAR_P walks round the 32 stars.
@@ -260,12 +264,46 @@ SCROLL_ROW:
         JP NZ,SCROLL_ROW
         JP MAIN
 
+        ; Step the tune, once a frame from the main loop. Every TEMPO
+        ; frames, take the next 2-byte TUNE entry: the melody's and the
+        ; bass's offsets in NOTES, a table of phase steps. 128 entries, 8 bars
+        ; of 16th notes, then round again. The steps go to NEXT_MELODY and
+        ; NEXT_BASS, which CUR16 loads into BC' and DE' at the next frame.
+TUNE_STEP:
+        LD HL,TICKS
+        DEC (HL)
+        RET NZ
+        LD (HL),TEMPO
+        LD A,(PAT_I)
+        ADD A,2                    ; next entry; after the last, the first
+        LD (PAT_I),A
+        LD L,A
+        LD H,TUNE_HI
+        LD E,(HL)                  ; the melody note's offset in NOTES
+        INC L
+        LD L,(HL)                  ; the bass note's
+        LD H,NOTES_HI
+        LD C,(HL)
+        INC L
+        LD B,(HL)
+        LD (NEXT_BASS),BC
+        LD L,E
+        LD C,(HL)
+        INC L
+        LD B,(HL)
+        LD (NEXT_MELODY),BC
+        RET
+
 STAR_P:                            ; the next star's entry in STARS
         DW 0
-DUR:                               ; frames left in the current note
+TICKS:                             ; frames left in the current tune step
         DB 0
-PAT_I:                             ; offset of the current PATTERN entry
+PAT_I:                             ; offset of the current TUNE entry
         DB 0
+NEXT_MELODY:                       ; voice 2's step from the next frame
+        DW 0
+NEXT_BASS:                         ; voice 1's step from the next frame
+        DW 0
 FRAMES:                            ; frame counter, indexes FEEDTAB
         DB 0
 NEXT_CUR:                          ; low byte of the next cursor handler
@@ -294,8 +332,8 @@ TICK:
 
 SAMPLE:
         EXX
-        ADD HL,DE                  ; voice 1: BASS step in DE'
-        ADD IX,BC                  ; voice 2: pattern step in BC'
+        ADD HL,DE                  ; voice 1: the bass step in DE'
+        ADD IX,BC                  ; voice 2: the melody step in BC'
         LD A,IXH
         RLCA                       ; carry = voice 2's top phase bit
         SBC A,A                    ; 0 or 0FFH
@@ -325,9 +363,10 @@ TICK_LAST:
 
         ; Cursor interrupt at the end of line 91: 4-color from line 92.
         ; Every cursor handler starts the same way: the last sample with the
-        ; new mode; a timer restart, so the next tick is 400 T on; and this
-        ; interrupt's sample, about as long after the restart as a tick's
-        ; sample is after its timer request, so samples stay 400 T apart.
+        ; new mode; a timer restart, so the next tick is 400 T on, with the
+        ; timer interrupt back on at once; and this interrupt's sample, about
+        ; as long after the restart as a tick's sample is after its timer
+        ; request, so samples stay 400 T apart.
 CUR4:
         EX AF,AF'
         AND 3CH                    ; the last sample...
@@ -335,11 +374,14 @@ CUR4:
         OUT (06H),A
         IN A,(5BH)                 ; restart the timer
         OUT (07H),A                ; acknowledge the request
+        LD A,TIMER_ON
+        OUT (05H),A                ; timer interrupts on: the next tick may come
+                                   ; before this handler ends
         LD IYL,1                   ; ticks keep 4-color mode
+        CALL SAMPLE
         LD IYH,69                  ; ticks to line 231
         LD A,(CUR2_LO)
         LD (NEXT_CUR),A
-        CALL SAMPLE
         LD A,14
         OUT (70H),A
         LD A,0EH
@@ -352,7 +394,7 @@ CUR4:
 
         ; Cursor interrupt at the end of line 239, the last paper line:
         ; 16-color for the border and the banner. Also the frame's work:
-        ; count the frame for the main loop and step the tune.
+        ; count the frame for the main loop and load the tune's next steps.
 CUR16:
         EX AF,AF'
         AND 3CH
@@ -360,11 +402,14 @@ CUR16:
         OUT (06H),A
         IN A,(5BH)
         OUT (07H),A
+        LD A,TIMER_ON
+        OUT (05H),A                ; timer interrupts on: the next tick may come
+                                   ; before this handler ends
         LD IYL,2
+        CALL SAMPLE
         LD IYH,82                  ; ticks to line 91
         LD A,CUR4-ISR_PAGE
         LD (NEXT_CUR),A
-        CALL SAMPLE
         LD A,14
         OUT (70H),A
         LD A,05H
@@ -377,39 +422,15 @@ CUR16:
         INC A
         LD (FRAMES),A              ; the main loop's signal
 
-        ; Count down the note; when it ends, load voice 2's next step and
-        ; length from PATTERN, 8 entries of 4 bytes, round and round.
-        LD A,(DUR)
-        DEC A
-        LD (DUR),A
-        JR NZ,CUR_END
-        PUSH HL
-        LD A,(PAT_I)
-        ADD A,4
-        AND 31                     ; next entry, after the last the first
-        LD (PAT_I),A
-        LD L,A
-        LD H,PATTERN_HI
-        LD A,(HL)
         EXX
-        LD C,A
+        LD BC,(NEXT_MELODY)        ; the steps TUNE_STEP left for this frame
+        LD DE,(NEXT_BASS)
         EXX
-        INC L
-        LD A,(HL)
-        EXX
-        LD B,A                     ; BC' = voice 2's step
-        EXX
-        INC L
-        LD A,(HL)
-        LD (DUR),A                 ; its length in frames
-        POP HL
 
-        ; Ticks again, with the timer interrupt on.
+        ; Ticks again.
 CUR_END:
         LD A,TICK-ISR_PAGE
         LD (0039H),A
-        LD A,TIMER_ON
-        OUT (05H),A
         EX AF,AF'
         EI
         RET
@@ -421,11 +442,14 @@ CUR2:
         OUT (06H),A
         IN A,(5BH)
         OUT (07H),A
+        LD A,TIMER_ON
+        OUT (05H),A                ; timer interrupts on: the next tick may come
+                                   ; before this handler ends
         LD IYL,0
+        CALL SAMPLE
         LD IYH,3                   ; ticks to line 239
         LD A,CUR16-ISR_PAGE
         LD (NEXT_CUR),A
-        CALL SAMPLE
         LD A,14
         OUT (70H),A
         LD A,0EH
@@ -443,46 +467,28 @@ CUR2_LO:                           ; CUR2's low byte, for CUR4 (the assembler
         ASSERT $ <= ISR_PAGE+256, "the handlers must share one page"
         DS ISR_PAGE+256-$
 
-        ; Voice 2's tune: phase step, length in frames, unused byte.
-PATTERN:
-        DW 1097
-        DB 70
-        DB 0
-        DW 1644
-        DB 70
-        DB 0
-        DW 2195
-        DB 50
-        DB 0
-        DW 2195
-        DB 50
-        DB 0
-        DW 2195
-        DB 12
-        DB 0
-        DW 2765
-        DB 12
-        DB 0
-        DW 3288
-        DB 12
-        DB 0
-        DW 4389
-        DB 24
-        DB 0
+NOTES:                             ; the tune's phase steps, from build.py; offset 0 is a rest
+        ; {{NOTES}}
+        ASSERT $ <= 6180H, "NOTES overlaps FEED"
+        DS 6180H-$
 FEED:                              ; per-row bits waiting to enter the text, row 7 first
         DS 8
-        ASSERT $ <= 6200H, "PATTERN and FEED overlap STARS"
+        ASSERT $ <= 6200H, "FEED overlaps STARS"
         DS 6200H-$
 STARS:                             ; 32 star addresses in video RAM, from build.py
         ; {{STARS}}
-        ASSERT $ <= 6300H, "STARS overlaps FEEDTAB"
+        ASSERT $ <= 6300H, "STARS overlaps TUNE"
         DS 6300H-$
+TUNE:                              ; 128 steps of melody and bass, from build.py
+        ; {{TUNE}}
+        ASSERT $ = 6400H, "TUNE must fill its page"
 FEEDTAB:                           ; FEED reloads by frame, from the ROM font by build.py
         ; {{FEED}}
 BANNER:                            ; banner.tvc: 90 lines of 16-color pixels
         ; {{BANNER}}
         ASSERT $ <= 7E00H, "intro collides with the stack at 7E00H"
-        ASSERT PATTERN = 6100H, "PATTERN_HI names PATTERN's page"
-        ASSERT FEEDTAB = 6300H, "FEEDTAB_HI names FEEDTAB's page"
+        ASSERT NOTES = 6100H, "NOTES_HI names NOTES' page"
+        ASSERT TUNE = 6300H, "TUNE_HI names TUNE's page"
+        ASSERT FEEDTAB = 6400H, "FEEDTAB_HI names FEEDTAB's page"
         ASSERT BANNER-FEEDTAB = 256, "the feed table is indexed by the 8-bit frame counter"
         ASSERT $-BANNER = 5760, "banner must be 90 lines of 64 bytes"

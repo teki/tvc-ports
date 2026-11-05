@@ -1,8 +1,8 @@
 # Laser Squad TVC Intro
 
 A split-mode TVC intro: a 16-color banner over a 4-color star field and a
-2-color ROM-font scroller that moves one pixel a frame, with two-voice DAC
-music, all driven by interrupts.
+2-color ROM-font scroller that moves one pixel a frame, with a two-voice DAC
+synth riff, all driven by interrupts.
 
 - `intro.asm`: interrupt-driven source; `build.py` fills its `{{...}}` data markers.
 - `banner.tvc`: 5,760-byte 16-color banner (90 lines of 64 bytes): a space
@@ -39,9 +39,17 @@ Port `06H` holds both the video mode (bits 0–1) and the 4-bit DAC sample
   retargeted by its low byte.
 
 A frame has 157 samples, as before. The main loop waits for the frame counter
-that the line-239 handler increments, then reloads a feed byte, makes 35 star
-moves and shifts the 512 text bytes left one pixel with `RL (HL)`. It is done
-by about line 101, long before the text is shown again.
+that the line-239 handler increments, then reloads a feed byte, steps the
+tune, makes 35 star moves and shifts the 512 text bytes left one pixel with
+`RL (HL)`. It is done by about line 102, long before the text is shown again.
+
+The tune is an original 8-bar synth riff in A minor at 150 bpm, written as
+note names in `MELODY` and `BASS` in `build.py`. The melody plays 16th notes
+over the chords Am–F–C–G–Am–F–G–E while the bass pumps root and octave.
+`build.py` turns it into `TUNE`, 128 two-byte steps of note offsets, and
+`NOTES`, their phase steps. Every 5 frames the main loop's `TUNE_STEP` picks
+the next step; the line-239 handler loads both voices' steps into `BC′` and
+`DE′`.
 
 Lines 232–239 show the scroller in 2-color mode. Each row's new pixel comes
 from its byte in `FEED`, shifted with `SLA`; one `FEED` byte a frame is

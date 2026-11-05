@@ -120,7 +120,7 @@ def cursor_timing(dbg: Debugger, sym: dict[str, int]) -> dict[str, dict[str, lis
         name = handlers[entries[entry]["pc"]]
         taken = max(i for i in range(entry) if entries[i]["interrupt_accepted"])
         edge = entries[taken]["clock"]
-        last_ret = max(i for i in range(taken) if entries[i]["instruction"].startswith("RET"))
+        last_ret = max(i for i in range(taken + 1) if entries[i]["instruction"].startswith("RET"))
         tick_end = entries[last_ret]["clock"] + entries[last_ret]["elapsed_cycles"]
         write = next(e for e in entries[entry:] if e["instruction"].startswith("OUT (06H)"))
         found[name]["mode write"].append(write["clock"] + write["elapsed_cycles"] - edge)

@@ -65,6 +65,57 @@ def feed_bytes() -> bytes:
     return bytes(out)
 
 
+# The tune: an original 8-bar synth riff in A minor, one token a 16th note.
+# The melody plays a hook over the chords; the bass pumps root and octave.
+# "." is a rest; "-" holds the previous note.
+MELODY = [
+    "A4 . A4 C5  E5 . A5 .   G5 E5 . C5  D5 E5 . .",   # Am
+    "F4 . F4 A4  C5 . F5 .   E5 C5 . A4  C5 D5 . .",   # F
+    "G4 . G4 C5  E5 . G5 .   F5 E5 . C5  D5 E5 . G5",  # C
+    "B4 . D5 G5  F5 . D5 .   B4 D5 G5 -  - - . .",     # G
+    "A4 . A4 C5  E5 . A5 .   G5 E5 . C5  D5 E5 . .",   # Am
+    "F4 . F4 A4  C5 . F5 .   E5 C5 . A4  C5 D5 . .",   # F
+    "G4 . B4 D5  G5 . F5 .   D5 B4 . D5  F5 G5 . .",   # G
+    "E4 . G#4 B4 E5 . G#5 .  B4 D5 . E5  G#4 . B4 .",  # E
+]
+BASS = ["A1", "F1", "C2", "G1", "A1", "F1", "G1", "E1"]
+SAMPLE_RATE = 3_125_000 / 400  # one sample a timer tick
+NOTE_NAMES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def note_step(name: str) -> int:
+    """Phase step for a note such as "G#4": 65536 steps a cycle."""
+    semitone = NOTE_NAMES[name[0]] + name[1:-1].count("#")
+    midi = 12 * (int(name[-1]) + 1) + semitone
+    freq = 440 * 2 ** ((midi - 69) / 12)
+    return round(freq * 65536 / SAMPLE_RATE)
+
+
+def tune_tables() -> tuple[bytes, bytes]:
+    """Return NOTES (phase steps, offset 0 a rest) and TUNE (128 2-byte steps)."""
+    melody: list[str] = []
+    for bar in MELODY:
+        tokens = bar.split()
+        if len(tokens) != 16:
+            raise SystemExit(f"bar has {len(tokens)} 16ths, need 16: {bar}")
+        for token in tokens:
+            melody.append(melody[-1] if token == "-" else token)
+    bass = []
+    for root in BASS:
+        octave = root[:-1] + str(int(root[-1]) + 1)
+        bass += [root, octave] * 8
+    names = ["."] + sorted({n for n in melody + bass if n != "."}, key=note_step)
+    if len(names) > 64:
+        raise SystemExit("more than 64 notes")
+    notes = bytearray()
+    for name in names:
+        notes += (0 if name == "." else note_step(name)).to_bytes(2, "little")
+    tune = bytearray()
+    for m, b in zip(melody, bass):
+        tune += bytes([2 * names.index(m), 2 * names.index(b)])
+    return bytes(notes), bytes(tune)
+
+
 def star_bytes() -> bytes:
     state = 0x1234
     used = set()
@@ -92,9 +143,12 @@ def source() -> str:
     banner = (ROOT / "banner.tvc").read_bytes()
     if len(banner) != 5760:
         raise SystemExit(f"banner.tvc is {len(banner)} bytes, need 5760")
+    notes, tune = tune_tables()
     replacements = {
         "; {{STARS}}": db_lines(star_bytes()),
         "; {{FEED}}": db_lines(feed_bytes()),
+        "; {{NOTES}}": db_lines(notes),
+        "; {{TUNE}}": db_lines(tune),
         "; {{BANNER}}": db_lines(banner),
     }
     for marker, block in replacements.items():
