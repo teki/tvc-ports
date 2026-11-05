@@ -54,7 +54,6 @@
         ISR_PAGE EQU 6000H         ; page of the interrupt handlers
         NOTES_HI EQU 61H           ; page of NOTES and FEED
         TUNE_HI EQU 63H            ; page of TUNE
-        FEEDTAB_HI EQU 64H         ; page of FEEDTAB
         TEMPO EQU 5                ; frames a TUNE step (a 16th note, 150 bpm)
         TIMER_ON EQU 2FH           ; port 05H: divisor bits 8-11, timer interrupt on
         TIMER_OFF EQU 0FH          ; the same with the timer interrupt off
@@ -158,6 +157,8 @@ PLOT_STARS:
         LD IX,0                    ; voice 2 phase
         XOR A
         LD (FRAMES),A
+        LD HL,FEEDTAB+1
+        LD (FEED_P),HL             ; frame 1 reloads from entry 1
         LD A,0FEH
         LD (PAT_I),A               ; the first step moves on to TUNE+0
         LD A,1
@@ -192,14 +193,25 @@ MAIN_WAIT:
         CP (HL)
         JR Z,MAIN_WAIT             ; until CUR16 counts a frame
 
-        ; Load the next scroller feed byte, FEED+(FRAMES & 7) = FEEDTAB+FRAMES.
-        ; Each FEED byte supplies eight frames of new pixels to one text row,
-        ; so one reload a frame keeps all eight rows fed (see feed_bytes() in
-        ; build.py).
-        LD A,(HL)
-        LD L,A
-        LD H,FEEDTAB_HI
-        LD E,(HL)                  ; E = FEEDTAB+FRAMES
+        ; Load the next scroller feed byte into FEED+(FRAMES & 7) from
+        ; FEEDTAB, one entry a frame, round and round. Each FEED byte
+        ; supplies eight frames of new pixels to one text row, so one reload
+        ; a frame keeps all eight rows fed (see feed_bytes() in build.py).
+        ; FEEDTAB's length is a multiple of 8, so entry and FRAMES stay in
+        ; step.
+        LD HL,(FEED_P)
+        LD E,(HL)                  ; E = this frame's feed byte
+        INC HL
+        PUSH HL
+        LD BC,FEEDTAB_END
+        OR A
+        SBC HL,BC                  ; past the end?
+        POP HL
+        JR NZ,FEED_NEXT
+        LD HL,FEEDTAB              ; yes: from the start of the message
+FEED_NEXT:
+        LD (FEED_P),HL
+        LD A,(FRAMES)
         AND 7
         OR FEED-NOTES
         LD L,A
@@ -304,10 +316,18 @@ NEXT_MELODY:                       ; voice 2's step from the next frame
         DW 0
 NEXT_BASS:                         ; voice 1's step from the next frame
         DW 0
-FRAMES:                            ; frame counter, indexes FEEDTAB
+FRAMES:                            ; frame counter
         DB 0
 NEXT_CUR:                          ; low byte of the next cursor handler
         DB 0
+FEED_P:                            ; the next FEEDTAB entry
+        DW 0
+
+        ; FEED reloads by frame, built from MESSAGE and the ROM font by
+        ; build.py.
+FEEDTAB:
+        ; {{FEED}}
+FEEDTAB_END:
 
         ; ------------------------------------------------------------------
         ; The interrupt handlers, in one page so that the JP at 0038H can be
@@ -482,13 +502,9 @@ STARS:                             ; 32 star addresses in video RAM, from build.
 TUNE:                              ; 128 steps of melody and bass, from build.py
         ; {{TUNE}}
         ASSERT $ = 6400H, "TUNE must fill its page"
-FEEDTAB:                           ; FEED reloads by frame, from the ROM font by build.py
-        ; {{FEED}}
 BANNER:                            ; banner.tvc: 90 lines of 16-color pixels
         ; {{BANNER}}
         ASSERT $ <= 7E00H, "intro collides with the stack at 7E00H"
         ASSERT NOTES = 6100H, "NOTES_HI names NOTES' page"
         ASSERT TUNE = 6300H, "TUNE_HI names TUNE's page"
-        ASSERT FEEDTAB = 6400H, "FEEDTAB_HI names FEEDTAB's page"
-        ASSERT BANNER-FEEDTAB = 256, "the feed table is indexed by the 8-bit frame counter"
         ASSERT $-BANNER = 5760, "banner must be 90 lines of 64 bytes"

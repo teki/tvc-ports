@@ -53,9 +53,12 @@ the next step; the line-239 handler loads both voices' steps into `BC′` and
 
 Lines 232–239 show the scroller in 2-color mode. Each row's new pixel comes
 from its byte in `FEED`, shifted with `SLA`; one `FEED` byte a frame is
-reloaded from the 256-byte `FEEDTAB`, which `build.py` builds from the ROM
-font, with each font column lasting two frames. The handlers keep their flags
-in AF′, so the main loop's carry chain survives them.
+reloaded from `FEEDTAB`, which `build.py` builds from `MESSAGE` and the ROM
+font, with each font column lasting two frames: 16 bytes and 16 frames a
+character. `FEED_P` walks round the table. The message is in capitals because
+the 8-line band cuts off the descenders of the font's lower-case letters. The
+handlers keep their flags in AF′, so the main loop's carry chain survives
+them.
 
 The intro sets the CRTC start address (R12–R13) to 0 and the cursor raster
 (R10–R11) to 3, a one-line pulse on the last raster of a character row; the

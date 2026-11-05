@@ -37,29 +37,40 @@ def db_lines(data: bytes) -> str:
     return "\n".join(rows)
 
 
+# The scroller's message, in capitals: the text band is 8 lines high, which
+# cuts off the descenders of the ROM font's lower-case letters.
+MESSAGE = (
+    "HI TVC FANS! THIS IS A PORT OF LASER SQUAD FROM THE ZX SPECTRUM (GAME CODE) "
+    "AND AMSTRAD CPC (GRAPHICS), PLUS THE TWO EXPANSION KITS AND A FEW EXTRA "
+    "FAN-MADE LEVELS. PLEASE ENJOY! PORTED BY X.COM/TEKI, TESTING BY GABOR O."
+    "        "
+)
+
+
 def feed_bytes() -> bytes:
-    """Return the scroller's 256-entry feed table, indexed by the frame counter.
+    """Return the scroller's feed table, one entry a frame, looping.
 
     Each frame shifts every text row left one pixel and takes the new right-hand
     pixel from bit 7 of that row's feed byte, with SLA: FEED+0 feeds row 7 and
     FEED+7 row 0. Before shifting, frame k reloads FEED+(k & 7) from entry k,
     so entry k holds its row's pixels for frames k to k+7, frame k in bit 7.
     Each font column lasts two frames, keeping the 4-color scroller's glyph
-    width in 2-color pixels. Frame 1 starts in the trailing spaces, so the
-    feed bytes may start as zero.
+    width in 2-color pixels, so a character takes 16 frames. Frame 1 starts
+    in the message's last character, a space, so the feed bytes may start as
+    zero; the message then enters from the right.
     """
     rom = rom_path().read_bytes()
-    message = "HAUNTED CASTLE  "
-    if len(message) != 16:
-        raise SystemExit(f"message is {len(message)} chars, need 16")
-    glyphs = [rom[FONT + ord(ch) * 10 : FONT + ord(ch) * 10 + 8] for ch in message]
+    if not MESSAGE.endswith(" ") or MESSAGE != MESSAGE.upper():
+        raise SystemExit("MESSAGE must be in capitals and end with a space")
+    glyphs = [rom[FONT + ord(ch) * 10 : FONT + ord(ch) * 10 + 8] for ch in MESSAGE]
+    frames = len(MESSAGE) * 16
 
     def pixel(row: int, frame: int) -> int:
-        column = (frame + 14 * 16 - 1) % 256
+        column = (frame - 1 + frames - 16) % frames
         return glyphs[column // 16][row] >> (7 - column % 16 // 2) & 1
 
     out = bytearray()
-    for frame in range(256):
+    for frame in range(frames):
         row = 7 - (frame & 7)
         out.append(sum(pixel(row, frame + j) << (7 - j) for j in range(8)))
     return bytes(out)
