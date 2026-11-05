@@ -1,68 +1,128 @@
         ; TVC split-mode intro. rtvc-asm source, assembled with --format cas.
         ; Top 90 lines: 16-color banner. Below: 4-color stars and a bar, then a
         ; 2-color ROM-font scroller that moves one pixel a frame.
-        ; One OUT (06H) per scanline sets the DAC sample and the video mode, so every
-        ; line, including its video RAM wait states, must take 200 T-states; a line
-        ; pair must take exactly 400. The loop is 314 lines (one 62,800-T CRTC
-        ; frame) less 92 T. FRAME_WAIT spends them polling for the frame interrupt
-        ; request, so the loop resyncs every frame; half-T video waits make it slip
-        ; by up to one 28-T poll step, which keeps every mode write inside
-        ; horizontal blanking. Check with timing.py.
+        ;
+        ; HOW IT WORKS
+        ;
+        ; Port 06H sets both the video mode (bits 0-1) and a 4-bit DAC sample
+        ; (bits 2-5). Two interrupt sources drive it, sharing the IM 1 vector:
+        ;
+        ; - The CRTC cursor interrupt switches the mode three times a frame.
+        ;   Each handler moves the cursor (R14-R15) to the next switch:
+        ;
+        ;     end of line  91  4-color from line 92 (stars)
+        ;     end of line 231  2-color from line 232 (the text)
+        ;     end of line 239  16-color for the border and the banner
+        ;
+        ;   The cursor sits at column 48, so the request comes 98 T into the
+        ;   200-T line and the OUT lands in the following horizontal blanking
+        ;   however long the interrupted instruction runs. The lines on either
+        ;   side of each 4- and 2-color switch are black as well, so a late
+        ;   or early switch would not show.
+        ;
+        ; - The sound timer interrupts every 400 T (two lines) with the next
+        ;   sample of the two-voice music, as the old per-line loop did. Each
+        ;   cursor handler restarts the timer, so the ticks stay locked to
+        ;   the beam, and the tick before a cursor interrupt turns the timer
+        ;   interrupt off, so that tick cannot delay the mode switch.
+        ;
+        ; The main loop is ordinary code. It waits for the frame counter that
+        ; the line-239 handler increments, then moves the stars and shifts
+        ; the text while the border and banner are shown.
+        ;
+        ; One frame: 157 samples of 400 T (62,800 T, 314 lines).
+        ;
+        ;   line 239  CUR16: 16-color, step the tune, count the frame; 82 ticks
+        ;   line  91  CUR4:  4-color; 69 ticks
+        ;   line 231  CUR2:  2-color; 3 ticks
+        ;
+        ; Registers owned by the interrupt handlers (the main loop must not
+        ; touch them):
+        ;
+        ;   AF'      the last sample and mode written to port 06H
+        ;   HL', DE' voice 1: phase and step (BASS)
+        ;   IX, BC'  voice 2: phase and step (from PATTERN)
+        ;   IYL      the current mode bits, ORed into every sample
+        ;   IYH      ticks left before the next cursor interrupt
 
         BASIC_START
 
-        BASS EQU 549
-        TEXT EQU 0BA00H
-        LINE90 EQU 9680H
-        SCREEN_END EQU 0BC00H
-        BAR EQU 0B9C0H
-        PATTERN_HI EQU 60H
-        FEEDTAB_HI EQU 62H
+        BASS EQU 549               ; voice 1's phase step: a fixed bass note
+        TEXT EQU 0BA00H            ; video RAM of line 232, the first text row
+        LINE90 EQU 9680H           ; video RAM of line 90, below the banner
+        SCREEN_END EQU 0BC00H      ; end of the 240-line, 64-byte-a-line screen
+        BAR EQU 0B940H             ; line 229; lines 230-231 stay black
+        ISR_PAGE EQU 6000H         ; page of the interrupt handlers
+        PATTERN_HI EQU 61H         ; page of PATTERN and FEED
+        FEEDTAB_HI EQU 63H         ; page of FEEDTAB
+        TIMER_ON EQU 2FH           ; port 05H: divisor bits 8-11, timer interrupt on
+        TIMER_OFF EQU 0FH          ; the same with the timer interrupt off
+        STAR_MOVES EQU 35          ; star moves a frame
 
+        ; ------------------------------------------------------------------
+        ; Set up the hardware, draw the static picture, then enter the loop.
+        ; ------------------------------------------------------------------
 START:
         DI
         LD SP,7E00H
         LD A,50H
-        OUT (02H),A
+        OUT (02H),A                ; paging: RAM at 0000H, video RAM at 8000H-BFFFH
         XOR A
-        OUT (0CH),A
-        OUT (00H),A
-        OUT (05H),A
-        OUT (60H),A
+        OUT (0CH),A                ; video page 0
+        OUT (00H),A                ; black border
+        OUT (60H),A                ; palette 0: black
         LD A,55H
-        OUT (61H),A
+        OUT (61H),A                ; palette 1: white (stars, text)
         LD A,01H
-        OUT (62H),A
+        OUT (62H),A                ; palette 2: dark blue
         LD A,41H
-        OUT (63H),A
+        OUT (63H),A                ; palette 3: blue (the bar)
         LD A,1
-        OUT (06H),A
+        OUT (06H),A                ; 4-color mode, DAC 0
 
-        ; Firmware CRTC start and cursor addresses: the display starts at video
-        ; address 0 and the frame interrupt request follows the last paper line.
-        ; VT-DOS leaves R14-R15 = 0AFFH, which requests it at line 175 instead.
+        ; Sound timer divisor 0FE7H: 4096-4071 = 25 T a step, and an
+        ; interrupt every 16 steps, 400 T. The oscillator is not routed to
+        ; the amplitude (bit 4 off), so bits 2-5 of port 06H drive the DAC.
+        LD A,0E7H
+        OUT (04H),A
+        LD A,TIMER_OFF
+        OUT (05H),A
+
+        ; CRTC: display from video address 0; the cursor (the interrupt) is
+        ; one raster line high on raster 3 of a character row, at line 239,
+        ; column 48 (59 * 64 + 48 = 0EF0H).
+        LD A,10
+        OUT (70H),A
+        LD A,3
+        OUT (71H),A                ; R10 = 3
+        LD A,11
+        OUT (70H),A
+        LD A,3
+        OUT (71H),A                ; R11 = 3
         LD A,12
         OUT (70H),A
         XOR A
-        OUT (71H),A
+        OUT (71H),A                ; R12 = 0
         LD A,13
         OUT (70H),A
         XOR A
-        OUT (71H),A
+        OUT (71H),A                ; R13 = 0
         LD A,14
         OUT (70H),A
         LD A,0EH
-        OUT (71H),A
+        OUT (71H),A                ; R14 = 0EH
         LD A,15
         OUT (70H),A
-        LD A,0FFH
-        OUT (71H),A
+        LD A,0F0H
+        OUT (71H),A                ; R15 = 0F0H
 
+        ; Copy the banner to lines 0-89.
         LD HL,BANNER
         LD DE,8000H
         LD BC,5760
         LDIR
 
+        ; Clear lines 90-239.
         LD HL,LINE90
         LD DE,LINE90+1
         LD BC,SCREEN_END-LINE90-1
@@ -70,6 +130,7 @@ START:
         LD (HL),A
         LDIR
 
+        ; Draw the bar on line 229 in palette color 3.
         LD HL,BAR
         LD DE,BAR+1
         LD BC,63
@@ -77,6 +138,8 @@ START:
         LD (HL),A
         LDIR
 
+        ; Plot the 32 stars, lines 93-227: one left-hand pixel (80H) at each
+        ; STARS address.
         LD HL,STARS
         LD B,32
 PLOT_STARS:
@@ -88,522 +151,299 @@ PLOT_STARS:
         LD (DE),A
         DJNZ PLOT_STARS
 
+        ; Start the stars, the tune and the frame counter.
         LD HL,STARS
         LD (STAR_P),HL
-        LD IX,0
+        LD IX,0                    ; voice 2 phase
         XOR A
-        LD (PAT_I),A
+        LD (PAT_I),A               ; first PATTERN entry
         LD (FRAMES),A
         LD A,(PATTERN+2)
-        LD (DUR),A
+        LD (DUR),A                 ; its length in frames
         EXX
-        LD HL,0
-        LD DE,BASS
-        LD BC,(PATTERN)
+        LD HL,0                    ; voice 1 phase
+        LD DE,BASS                 ; voice 1 step
+        LD BC,(PATTERN)            ; voice 2 step
         EXX
-
         XOR A
-        OUT (07H),A        ; drop a stale request; FRAME_WAIT syncs to the next one
-        LD A,1
-        JP BLANK_MUSIC1
+        EX AF,AF'                  ; no sample yet
 
-        ; Each music line starts with OUT (06H),A and computes the next sample,
-        ; which the following work line writes again. A two-voice square-wave
-        ; mix goes to DAC bits 2-5, the video mode to bits 0-1.
+        ; IM 1 jumps to 0038H, in RAM here. The first interrupt is line 239's
+        ; cursor; CUR16 then starts the timer.
+        LD A,0C3H
+        LD (0038H),A               ; JP
+        LD HL,CUR16
+        LD (0039H),HL
+        IM 1
+        OUT (07H),A                ; drop a stale request
+        EI
 
-        ; Lines 242-311: move one star a line pair.
-BLANK_MUSIC2:
-        OUT (06H),A
-        EXX
-        ADD HL,DE          ; voice 1: BASS step in DE'
-        ADD IX,BC          ; voice 2: pattern step in BC'
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        AND 0FFH
-        REPT 20            ; 87 T: 197 T + 203 T star line (VRAM waits) = 400
-        NOP
-        ENDR
+        ; ------------------------------------------------------------------
+        ; The main loop: one pass a frame, from the end of line 239. The
+        ; stars move in the vertical border; the text is shifted before the
+        ; beam returns to it at line 232.
+        ; ------------------------------------------------------------------
+MAIN:
+        LD HL,FRAMES
+        LD A,(HL)
+MAIN_WAIT:
+        CP (HL)
+        JR Z,MAIN_WAIT             ; until CUR16 counts a frame
 
-BLANK_WORK_STAR:
-        OUT (06H),A
-        EX AF,AF'
-        LD HL,(STAR_P)
-        LD E,(HL)
-        INC L
-        LD D,(HL)
-        XOR A
-        LD (DE),A
-        LD A,E
-        AND 63
-        JR Z,STAR_WRAP
-        DEC E
-        NOP
-        JR STAR_DRAW
-STAR_WRAP:
-        LD A,E
-        OR 63
-        LD E,A
-STAR_DRAW:
-        LD A,80H
-        LD (DE),A
-        LD (HL),D
-        DEC L
-        LD (HL),E
-        INC L
-        INC L
-        LD A,L
-        AND 63
-        LD L,A
-        LD (STAR_P),HL
-        LD (SCRATCH),A
-        EX AF,AF'
-        DEC B
-        JP NZ,BLANK_MUSIC2
-
-BLANK_MUSIC_RESTORE:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        AND 0FFH
-        AND 0FFH
-        REPT 19            ; 90 T
-        NOP
-        ENDR
-
-        ; Load the next scroller feed byte, FEED+(FRAMES & 7), from FEEDTAB.
-BLANK_WORK_RESTORE:
-        OUT (06H),A
-        EX AF,AF'
-        LD A,(FRAMES)
-        INC A
-        LD (FRAMES),A
+        ; Load the next scroller feed byte, FEED+(FRAMES & 7) = FEEDTAB+FRAMES.
+        ; Each FEED byte supplies eight frames of new pixels to one text row,
+        ; so one reload a frame keeps all eight rows fed (see feed_bytes() in
+        ; build.py).
+        LD A,(HL)
         LD L,A
         LD H,FEEDTAB_HI
-        LD E,(HL)
+        LD E,(HL)                  ; E = FEEDTAB+FRAMES
         AND 7
         OR FEED-PATTERN
         LD L,A
-        LD H,PATTERN_HI
+        LD H,PATTERN_HI            ; HL = FEED+(FRAMES & 7)
         LD (HL),E
-        EX AF,AF'
-        LD D,0             ; 106 T: with the 202-T last line, FRAME_WAIT gets 92 T
 
-        ; Lines 0-89: the 16-color banner.
-BANNER_MUSIC1:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 2
-        LD B,45
-        LD (SCRATCH),A
-        REPT 15            ; 73 T
-        NOP
-        ENDR
-        JP BANNER_WORK
+        ; Erase a star, move it one byte (four pixels) left, wrapping within
+        ; its line, and draw it again. STAR_P walks round the 32 stars.
+        LD HL,(STAR_P)
+        LD B,STAR_MOVES
+STAR_MOVE:
+        LD E,(HL)
+        INC L
+        LD D,(HL)                  ; DE = the star's video RAM address
+        XOR A
+        LD (DE),A                  ; erase it
+        LD A,E
+        AND 63                     ; at the left edge?
+        JR Z,STAR_WRAP
+        DEC E                      ; no: one byte left
+        JR STAR_DRAW
+STAR_WRAP:
+        LD A,E
+        OR 63                      ; yes: to the right edge of the same line
+        LD E,A
+STAR_DRAW:
+        LD A,80H
+        LD (DE),A                  ; draw it
+        LD (HL),D
+        DEC L
+        LD (HL),E                  ; store the new address
+        INC L
+        INC L
+        LD A,L
+        AND 63                     ; next star, wrapping after 32
+        LD L,A
+        DJNZ STAR_MOVE
+        LD (STAR_P),HL
 
-BANNER_MUSIC2:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 2
-        AND 0FFH
-        AND 0FFH
-        REPT 19            ; 90 T
-        NOP
-        ENDR
-
-BANNER_WORK:
-        OUT (06H),A
-        AND 0FFH
-        REPT 42            ; 175 T
-        NOP
+        ; Shift the text one pixel left. It is 8 rows of 64 bytes at TEXT,
+        ; shown in 2-color mode: 8 pixels a byte, bit 7 on the left. RL (HL)
+        ; on each byte from right to left moves the byte's top bit through
+        ; the carry into the bottom bit of the byte on its left. The
+        ; rightmost byte's carry comes from SLA on the row's FEED byte.
+        ; The interrupt handlers keep their flags in AF', so the carry
+        ; survives them.
+        LD HL,TEXT+511             ; last byte of the bottom text row
+        LD DE,FEED                 ; FEED+0 feeds row 7, FEED+7 row 0
+        LD B,8
+SCROLL_ROW:
+        EX DE,HL
+        SLA (HL)                   ; carry = the row's next pixel
+        INC L                      ; the next row's FEED byte
+        EX DE,HL
+        REPT 64
+        RL (HL)
+        DEC HL                     ; DEC HL also crosses BB00H to BAFFH
         ENDR
         DEC B
-        JP NZ,BANNER_MUSIC2
+        JP NZ,SCROLL_ROW
+        JP MAIN
 
-        ; Lines 90-219: 4-color stars. 64 line pairs shift the 8 text rows left
-        ; one pixel, 8 bytes a pair, right to left. RL (HL) moves each byte's top
-        ; bit into the next byte through the carry, which F' keeps across the
-        ; music code. Each row starts with the carry from SLA on its feed byte.
-LOWER_MUSIC1:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        LD B,8
-        LD HL,TEXT+511     ; last byte of the bottom text row
-        LD IY,FEED
-        AND 0FFH
-        REPT 13            ; 59 T
-        NOP
-        ENDR
+STAR_P:                            ; the next star's entry in STARS
+        DW 0
+DUR:                               ; frames left in the current note
+        DB 0
+PAT_I:                             ; offset of the current PATTERN entry
+        DB 0
+FRAMES:                            ; frame counter, indexes FEEDTAB
+        DB 0
+NEXT_CUR:                          ; low byte of the next cursor handler
+        DB 0
 
-LOWER_WORK:
-        OUT (06H),A
-        AND 0FFH
-        AND 0FFH
-        REPT 47            ; 202 T: ROW_MUSIC starts as late as after SCROLL_WORK
-        NOP
-        ENDR
+        ; ------------------------------------------------------------------
+        ; The interrupt handlers, in one page so that the JP at 0038H can be
+        ; switched between them by writing its low byte at 0039H.
+        ; ------------------------------------------------------------------
+        ASSERT $ <= ISR_PAGE, "code and variables overlap the handlers"
+        DS ISR_PAGE-$
 
-ROW_MUSIC:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        SLA (IY+0)         ; carry = the row's next pixel
-        INC IYL
-        RL (HL)
-        DEC L
-        LD D,0
-        LD D,0
-        NOP                ; 22 T: 186 T with VRAM waits
-        NOP
-
-ROW_WORK:
-        OUT (06H),A
-        REPT 7
-        RL (HL)
-        DEC L
-        ENDR
-        LD E,7
-        REPT 7             ; 28 T: 200 T with VRAM waits
-        NOP
-        ENDR
-
-SCROLL_MUSIC:
-        OUT (06H),A
-        EX AF,AF'          ; keep the carry in F'
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        LD C,A
-        EX AF,AF'          ; carry back, A = the old sample
-        LD A,C
-        REPT 3
-        RL (HL)
-        DEC L
-        ENDR
-        LD D,0             ; 200 T with VRAM waits
-
-SCROLL_WORK:
-        OUT (06H),A
-        REPT 4
-        RL (HL)
-        DEC L
-        ENDR
-        RL (HL)
-        DEC HL             ; row 4 starts a page
-        LD D,0
-        REPT 14            ; 63 T: 200 T with VRAM waits
-        NOP
-        ENDR
-        DEC E
-        JP NZ,SCROLL_MUSIC
-        DEC B              ; 14 T more on the way to the next row
-        JP NZ,ROW_MUSIC
-
-        ; Lines 220-231: 4-color stars and the bar.
-TAIL_MUSIC:
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        REPT 19            ; 76 T: 186 T after the 14-T loop exit
-        NOP
-        ENDR
-        OUT (06H),A
-        LD (SCRATCH),A
-        REPT 44            ; 189 T
-        NOP
-        ENDR
-
-        REPT 5
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        AND 0FFH
-        AND 0FFH
-        REPT 19            ; 90 T
-        NOP
-        ENDR
-        OUT (06H),A
-        LD (SCRATCH),A
-        REPT 44            ; 189 T
-        NOP
-        ENDR
-        ENDR
-
-        ; Lines 232-239: the scroller in 2-color mode.
-TEXT_MUSIC:
-        REPT 3
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 0
-        AND 0FFH
-        AND 0FFH
-        REPT 19            ; 90 T
-        NOP
-        ENDR
-        OUT (06H),A
-        LD (SCRATCH),A
-        REPT 44            ; 189 T
-        NOP
-        ENDR
-        ENDR
-        OUT (06H),A
-        EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
-        LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 0
-        AND 0FFH
-        AND 0FFH
-        REPT 19            ; 90 T
-        NOP
-        ENDR
-        OUT (06H),A
-        AND 0FFH
-        REPT 46            ; 191 T: FRAME_WAIT starts 62,708 T after FRAME_SYNCED
-        NOP
-        ENDR
-
-BLANK_MUSIC1:
+        ; Sound timer tick: write the next sample of the music. Two voices
+        ; are phase accumulators, a 16-bit phase plus a step a sample. The
+        ; top bit of each phase is a square wave, worth 0 or 7; the sum,
+        ; 0-14, goes to DAC bits 2-5 with the current mode in bits 0-1.
+TICK:
+        EX AF,AF'                  ; main AF kept in AF'
+        OUT (07H),A                ; acknowledge the request
+        CALL SAMPLE
+        DEC IYH
+        JR Z,TICK_LAST
         EX AF,AF'
-FRAME_WAIT:
-        IN A,(59H)         ; bit 4 low: frame interrupt request latched
-        AND 10H
-        JP NZ,FRAME_WAIT
-        EX AF,AF'
+        EI
+        RET
 
-        ; Lines 240-241: sync to the frame and step the tune.
-FRAME_SYNCED:
-        OUT (06H),A        ; every later OUT (06H) is a whole number of lines after this
-        OUT (07H),A        ; acknowledge the request after the mode write, keeping it in hblank
+SAMPLE:
         EXX
-        ADD HL,DE
-        ADD IX,BC
-        LD A,H
-        EXX
-        RLCA
-        SBC A,A
-        AND 7
-        LD C,A
+        ADD HL,DE                  ; voice 1: BASS step in DE'
+        ADD IX,BC                  ; voice 2: pattern step in BC'
         LD A,IXH
-        RLCA
-        SBC A,A
-        AND 7
-        ADD A,C
-        ADD A,A
-        ADD A,A
-        OR 1
-        LD B,35
-        LD (SCRATCH),A
-        REPT 11            ; 57 T: 195 T + 205 T pattern line = 400
-        NOP
-        ENDR
-        JP BLANK_WORK_PAT
-
-BLANK_WORK_PAT:
+        RLCA                       ; carry = voice 2's top phase bit
+        SBC A,A                    ; 0 or 0FFH
+        AND 1CH                    ; 0 or 7, in DAC bits 2-5
+        BIT 7,H                    ; voice 1's top phase bit
+        JR Z,SAMPLE_MODE
+        ADD A,1CH                  ; mix: 0, 7 or 14
+SAMPLE_MODE:
+        OR IYL                     ; the current mode
         OUT (06H),A
+        EXX
+        RET
+
+        ; The last tick before a cursor interrupt: send the next interrupt
+        ; to that cursor handler, and turn the timer interrupt off so that
+        ; no tick can run when the cursor interrupt is due.
+TICK_LAST:
+        LD IYH,A                   ; keep the sample (IYH is free until then)
+        LD A,(NEXT_CUR)
+        LD (0039H),A
+        LD A,TIMER_OFF
+        OUT (05H),A
+        LD A,IYH
         EX AF,AF'
+        EI
+        RET
+
+        ; Cursor interrupt at the end of line 91: 4-color from line 92.
+        ; Every cursor handler starts the same way: the last sample with the
+        ; new mode; a timer restart, so the next tick is 400 T on; and this
+        ; interrupt's sample, about as long after the restart as a tick's
+        ; sample is after its timer request, so samples stay 400 T apart.
+CUR4:
+        EX AF,AF'
+        AND 3CH                    ; the last sample...
+        OR 1                       ; ...in 4-color mode
+        OUT (06H),A
+        IN A,(5BH)                 ; restart the timer
+        OUT (07H),A                ; acknowledge the request
+        LD IYL,1                   ; ticks keep 4-color mode
+        LD IYH,69                  ; ticks to line 231
+        LD A,(CUR2_LO)
+        LD (NEXT_CUR),A
+        CALL SAMPLE
+        LD A,14
+        OUT (70H),A
+        LD A,0EH
+        OUT (71H),A
+        LD A,15
+        OUT (70H),A
+        LD A,70H
+        OUT (71H),A                ; cursor: line 231, column 48 (0E70H)
+        JR CUR_END
+
+        ; Cursor interrupt at the end of line 239, the last paper line:
+        ; 16-color for the border and the banner. Also the frame's work:
+        ; count the frame for the main loop and step the tune.
+CUR16:
+        EX AF,AF'
+        AND 3CH
+        OR 2                       ; the last sample in 16-color mode
+        OUT (06H),A
+        IN A,(5BH)
+        OUT (07H),A
+        LD IYL,2
+        LD IYH,82                  ; ticks to line 91
+        LD A,CUR4-ISR_PAGE
+        LD (NEXT_CUR),A
+        CALL SAMPLE
+        LD A,14
+        OUT (70H),A
+        LD A,05H
+        OUT (71H),A
+        LD A,15
+        OUT (70H),A
+        LD A,0B0H
+        OUT (71H),A                ; cursor: line 91, column 48 (05B0H)
+        LD A,(FRAMES)
+        INC A
+        LD (FRAMES),A              ; the main loop's signal
+
+        ; Count down the note; when it ends, load voice 2's next step and
+        ; length from PATTERN, 8 entries of 4 bytes, round and round.
         LD A,(DUR)
         DEC A
         LD (DUR),A
-        JR Z,PAT_NEXT
-        AND 0FFH
-        REPT 30            ; 127 T: same 146 T as the PAT_NEXT path
-        NOP
-        ENDR
-        JR PAT_JOIN
-PAT_JOIN:
-        EX AF,AF'
-        JP BLANK_MUSIC2
-PAT_NEXT:
+        JR NZ,CUR_END
+        PUSH HL
         LD A,(PAT_I)
         ADD A,4
-        AND 31
+        AND 31                     ; next entry, after the last the first
         LD (PAT_I),A
-        LD H,PATTERN_HI
         LD L,A
-        LD E,(HL)
-        INC L
-        LD D,(HL)
+        LD H,PATTERN_HI
+        LD A,(HL)
+        EXX
+        LD C,A
+        EXX
         INC L
         LD A,(HL)
-        LD (DUR),A
-        PUSH DE
         EXX
-        POP BC
+        LD B,A                     ; BC' = voice 2's step
         EXX
-        JR PAT_JOIN
+        INC L
+        LD A,(HL)
+        LD (DUR),A                 ; its length in frames
+        POP HL
 
-SCRATCH:
-        DB 0
-DUR:
-        DB 0
-PAT_I:
-        DB 0
-STAR_P:
-        DW 0
-FRAMES:
-        DB 0
+        ; Ticks again, with the timer interrupt on.
+CUR_END:
+        LD A,TICK-ISR_PAGE
+        LD (0039H),A
+        LD A,TIMER_ON
+        OUT (05H),A
+        EX AF,AF'
+        EI
+        RET
 
-        ASSERT $ <= 6000H, "code and variables overlap PATTERN"
-        DS 6000H-$
+        ; Cursor interrupt at the end of line 231: 2-color from line 232.
+CUR2:
+        EX AF,AF'
+        AND 3CH                    ; the last sample in 2-color mode
+        OUT (06H),A
+        IN A,(5BH)
+        OUT (07H),A
+        LD IYL,0
+        LD IYH,3                   ; ticks to line 239
+        LD A,CUR16-ISR_PAGE
+        LD (NEXT_CUR),A
+        CALL SAMPLE
+        LD A,14
+        OUT (70H),A
+        LD A,0EH
+        OUT (71H),A
+        LD A,15
+        OUT (70H),A
+        LD A,0F0H
+        OUT (71H),A                ; cursor: line 239, column 48 (0EF0H)
+        JR CUR_END
+
+CUR2_LO:                           ; CUR2's low byte, for CUR4 (the assembler
+        DB CUR2-ISR_PAGE           ; takes no forward references in a byte)
+
+
+        ASSERT $ <= ISR_PAGE+256, "the handlers must share one page"
+        DS ISR_PAGE+256-$
+
+        ; Voice 2's tune: phase step, length in frames, unused byte.
 PATTERN:
         DW 1097
         DB 70
@@ -629,18 +469,20 @@ PATTERN:
         DW 4389
         DB 24
         DB 0
-FEED:
+FEED:                              ; per-row bits waiting to enter the text, row 7 first
         DS 8
-        ASSERT $ <= 6100H, "PATTERN and FEED overlap STARS"
-        DS 6100H-$
-STARS:
-        ; {{STARS}}
-        ASSERT $ <= 6200H, "STARS overlaps FEEDTAB"
+        ASSERT $ <= 6200H, "PATTERN and FEED overlap STARS"
         DS 6200H-$
-FEEDTAB:
+STARS:                             ; 32 star addresses in video RAM, from build.py
+        ; {{STARS}}
+        ASSERT $ <= 6300H, "STARS overlaps FEEDTAB"
+        DS 6300H-$
+FEEDTAB:                           ; FEED reloads by frame, from the ROM font by build.py
         ; {{FEED}}
-BANNER:
+BANNER:                            ; banner.tvc: 90 lines of 16-color pixels
         ; {{BANNER}}
         ASSERT $ <= 7E00H, "intro collides with the stack at 7E00H"
+        ASSERT PATTERN = 6100H, "PATTERN_HI names PATTERN's page"
+        ASSERT FEEDTAB = 6300H, "FEEDTAB_HI names FEEDTAB's page"
         ASSERT BANNER-FEEDTAB = 256, "the feed table is indexed by the 8-bit frame counter"
         ASSERT $-BANNER = 5760, "banner must be 90 lines of 64 bytes"

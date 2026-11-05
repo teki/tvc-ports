@@ -75,7 +75,8 @@ def star_bytes() -> bytes:
         state = (state * 1103515245 + 12345) & 0x7FFFFFFF
         col = state % 64
         addr = 0x8000 + y * 64 + col
-        if addr in used:
+        # Lines 90-92 and 228-231 stay black around the mode switches.
+        if addr in used or not 93 <= y <= 227:
             continue
         used.add(addr)
         addrs.append(addr)

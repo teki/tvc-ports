@@ -2,12 +2,13 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Check the intro's raster timing on headless rtvc.
+"""Check the intro's interrupt timing on headless rtvc.
 
-Reports the CPU T-states between consecutive OUT (06H) lines, the frame
-period measured at FRAME_SYNCED, how far the frame wait lets the sync point
-move, and which screen rows show 16-color-only colors in several screenshots.
-Run build.py first.
+Reports, for each cursor interrupt, when its mode write lands after the
+request and how long before the request the last timer tick finished; the
+samples written per frame and the T-states between them; when the main loop
+finishes its frame; and which screen rows show 16-color-only colors in
+several screenshots. Run build.py first.
 """
 
 from __future__ import annotations
@@ -35,21 +36,9 @@ SYM = ROOT / "build" / "intro.sym"
 SHOTS = ROOT / "build" / "shots"
 PORT = 8782
 FRAME = 62800
-FRAMES = 300
-LINE_STEPS = 150
-SECTIONS = ("BANNER_MUSIC2", "LOWER_MUSIC1", "SCROLL_MUSIC", "BLANK_MUSIC2", "BLANK_MUSIC_RESTORE")
-LINE_SUFFIXES = ("MUSIC", "MUSIC1", "MUSIC2", "WORK", "WORK_PAT", "WORK_STAR", "WORK_RESTORE", "MUSIC_RESTORE")
-# Labelled OUT (06H) lines and the screen lines they start. Line 220 and the
-# text rows' lines 92 + 16 * row start about 14 T late, after a loop exit;
-# FRAME_WAIT (line 240) should start 1 T late, 62,708 T after FRAME_SYNCED.
-LINE_STARTS = {
-    "BANNER_MUSIC1": [0],
-    "LOWER_MUSIC1": [90],
-    "ROW_MUSIC": [92 + 16 * row for row in range(8)],
-    "TAIL_MUSIC": [220],
-    "TEXT_MUSIC": [232],
-    "BLANK_MUSIC1": [240],
-}
+CURSOR_EVENTS = 12
+SAMPLE_FRAMES = 6
+HANDLERS = ("CUR4", "CUR2", "CUR16")
 # Palette entries 0-3 as rendered; any other color comes from 16-color mode.
 FOUR_COLOR = {(0, 0, 0), (255, 255, 255), (0, 0, 127), (0, 0, 255)}
 
@@ -112,65 +101,61 @@ def symbols() -> dict[str, int]:
     return out
 
 
-def line_intervals(dbg: Debugger, sym: dict[str, int]) -> collections.Counter:
-    names = {addr: name for name, addr in sym.items()}
-    starts = {addr for name, addr in sym.items() if name.endswith(LINE_SUFFIXES)}
-    found: collections.Counter = collections.Counter()
-    for section in SECTIONS:
-        dbg.run_to(sym[section])
-        last = None
-        for _ in range(LINE_STEPS):
-            status = dbg(cmd="status")
-            if status["pc"] in starts:
-                if last is not None:
-                    found[(names[last[0]], names[status["pc"]], status["cycles"] - last[1])] += 1
-                last = (status["pc"], status["cycles"])
-            dbg(cmd="step")
+def cursor_timing(dbg: Debugger, sym: dict[str, int]) -> dict[str, dict[str, list[int]]]:
+    """Trace from the last tick before a cursor interrupt to the tick after it.
+
+    The request's edge lies within the instruction after which the CPU took
+    the interrupt; "edge" below is the start of that instruction, so the
+    mode write's delay is an upper bound and the tick margin a lower one.
+    """
+    handlers = {sym[name]: name for name in HANDLERS}
+    found: dict[str, dict[str, list[int]]] = collections.defaultdict(lambda: collections.defaultdict(list))
+    for _ in range(CURSOR_EVENTS):
+        dbg.run_to(sym["TICK_LAST"])
+        dbg(cmd="instruction_trace_start", capacity=400)
+        dbg.run_to(sym["TICK"])
+        dbg(cmd="instruction_trace_stop")
+        entries = dbg(cmd="instruction_trace_list", limit=400)["entries"]
+        entry = next(i for i, e in enumerate(entries) if e["pc"] in handlers)
+        name = handlers[entries[entry]["pc"]]
+        taken = max(i for i in range(entry) if entries[i]["interrupt_accepted"])
+        edge = entries[taken]["clock"]
+        last_ret = max(i for i in range(taken) if entries[i]["instruction"].startswith("RET"))
+        tick_end = entries[last_ret]["clock"] + entries[last_ret]["elapsed_cycles"]
+        write = next(e for e in entries[entry:] if e["instruction"].startswith("OUT (06H)"))
+        found[name]["mode write"].append(write["clock"] + write["elapsed_cycles"] - edge)
+        found[name]["tick margin"].append(edge - tick_end)
+        found[name]["edge mod frame"].append(edge % FRAME)
     return found
 
 
-def line_starts(dbg: Debugger, sym: dict[str, int], frames: int = 4) -> collections.Counter:
-    """Count how far each LINE_STARTS line starts from line 0 plus 200 T a line."""
-    targets = {sym[name]: (name, lines) for name, lines in LINE_STARTS.items()}
-    for addr in targets:
+def sample_timing(dbg: Debugger, sym: dict[str, int]) -> tuple[list[int], list[int], collections.Counter, list[int]]:
+    """Frame periods, samples a frame, T between samples, and main loop end."""
+    out_addr = sym["SAMPLE_MODE"] + 2  # OUT (06H),A after OR IYL
+    for addr in (out_addr, sym["CUR16"], sym["MAIN"]):
         dbg(cmd="breakpoint_add", addr=addr)
     dbg(cmd="continue")
-    found: collections.Counter = collections.Counter()
-    base = None
-    seen: collections.Counter = collections.Counter()
-    done = 0
-    while done < frames:
+    hits = []
+    while sum(1 for pc, _ in hits if pc == sym["CUR16"]) <= SAMPLE_FRAMES:
         dbg.wait_event()
         status = dbg(cmd="status")
-        name, lines = targets[status["pc"]]
-        if name == "BANNER_MUSIC1":
-            base = status["cycles"]
-            seen.clear()
-        elif base is not None:
-            line = lines[seen[name]]
-            seen[name] += 1
-            found[(line, name, status["cycles"] - base - 200 * line)] += 1
-            if name == "BLANK_MUSIC1":
-                done += 1
+        hits.append((status["pc"], status["cycles"]))
         dbg(cmd="continue")
     dbg(cmd="pause")
-    for addr in targets:
+    for addr in (out_addr, sym["CUR16"], sym["MAIN"]):
         dbg(cmd="breakpoint_remove", addr=addr)
     dbg.events.clear()
-    return found
-
-
-def frame_periods(dbg: Debugger, addr: int) -> list[int]:
-    dbg(cmd="breakpoint_add", addr=addr)
-    dbg(cmd="continue")
-    hits = []
-    for _ in range(FRAMES):
-        dbg.wait_event()
-        hits.append(dbg(cmd="status")["cycles"])
-        dbg(cmd="continue")
-    dbg(cmd="pause")
-    dbg(cmd="breakpoint_remove", addr=addr)
-    return hits
+    frames = [i for i, (pc, _) in enumerate(hits) if pc == sym["CUR16"]]
+    periods, counts, mains = [], [], []
+    gaps: collections.Counter = collections.Counter()
+    for a, b in zip(frames, frames[1:]):
+        segment = hits[a:b]
+        outs = [cycles for pc, cycles in segment if pc == out_addr]
+        periods.append(hits[b][1] - hits[a][1])
+        counts.append(len(outs))
+        gaps.update(y - x for x, y in zip(outs, outs[1:]))
+        mains += [cycles - hits[a][1] for pc, cycles in segment if pc == sym["MAIN"]][:1]
+    return periods, counts, gaps, mains
 
 
 def sixteen_color_rows(path: Path) -> tuple[int, int, int]:
@@ -199,19 +184,20 @@ def main() -> None:
             time.sleep(1.5)
             dbg(cmd="pause")
 
-            print("T-states from one OUT (06H) line to the next:")
-            for (start, end, cycles), count in sorted(line_intervals(dbg, sym).items()):
-                print(f"  {start:20} -> {end:20} {cycles:4}  x{count}")
+            print("Cursor interrupts (T after the request's instruction began):")
+            for name, values in cursor_timing(dbg, sym).items():
+                write, margin, edge = values["mode write"], values["tick margin"], values["edge mod frame"]
+                print(
+                    f"  {name:5} x{len(write)}: mode write {min(write)}..{max(write)} T after,"
+                    f" last tick done {min(margin)}..{max(margin)} T before,"
+                    f" request at {min(edge)}..{max(edge)} mod {FRAME}"
+                )
 
-            print("Line starts against line 0 + 200 T a line:")
-            for (line, name, late), count in sorted(line_starts(dbg, sym).items()):
-                print(f"  line {line:3} {name:20} {late:+4} T  x{count}")
-
-            hits = frame_periods(dbg, sym["FRAME_SYNCED"])
-            periods = collections.Counter(b - a for a, b in zip(hits, hits[1:]))
-            print(f"frame periods over {FRAMES} frames:", dict(sorted(periods.items())))
-            drift = [hit - hits[0] - FRAME * index for index, hit in enumerate(hits)]
-            print(f"FRAME_SYNCED against a {FRAME}-T grid: {min(drift)}..{max(drift)} T")
+            periods, counts, gaps, mains = sample_timing(dbg, sym)
+            print("frame periods at CUR16:", dict(collections.Counter(periods)))
+            print("samples a frame:", dict(collections.Counter(counts)))
+            print(f"T between samples: {min(gaps)}..{max(gaps)}")
+            print(f"main loop done {min(mains)}..{max(mains)} T after CUR16")
 
             bands: collections.Counter = collections.Counter()
             dbg(cmd="continue")
