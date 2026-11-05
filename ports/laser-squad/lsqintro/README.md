@@ -5,7 +5,9 @@ A split-mode TVC intro: a 16-color banner over a 4-color star field and a
 music, all driven by interrupts.
 
 - `intro.asm`: interrupt-driven source; `build.py` fills its `{{...}}` data markers.
-- `banner.tvc`: 5,760-byte 16-color banner (90 lines of 64 bytes).
+- `banner.tvc`: 5,760-byte 16-color banner (90 lines of 64 bytes): a space
+  marine firing a laser at a combat robot. `banner.py` draws it (and
+  `build/banner-preview.png`); run it again after changing the drawing.
 - `build.py`: generates `build/intro.gen.asm`, assembles `dist/intro.cas`,
   and writes `build/intro.toml` and `build/intro.sym`.
 - `run.py`: starts headless rtvc with `dist/intro.cas`, saves two screenshots
