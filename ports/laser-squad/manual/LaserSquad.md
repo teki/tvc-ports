@@ -67,15 +67,17 @@ Saving a game writes to the disk instead of the cassette.
 
 | Key | Direction | Joystick |
 | :-- | :-- | :-- |
-| Q | Left | Joystick Left |
-| A | Right | Joystick Right |
-| O | Up | Joystick Up |
-| P | Down | Joystick Down |
+| Q | Up | Joystick Up |
+| A | Down | Joystick Down |
+| O | Left | Joystick Left |
+| P | Right | Joystick Right |
 | SPACE | Select/Fire | Joystick Fire |
 
 ### Change controls
 
 No option is given - keyboard and joystick can be used simultaneously.
+
+On the TV Computer the built-in joystick also works. It has no fire button, so use SPACE to fire with it. An external joystick in the first joystick port works too, including its fire button; the second port is not read.
 
 ### Save game
 

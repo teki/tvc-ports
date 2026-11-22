@@ -67,15 +67,17 @@ A játék mentése a kazetta helyett a lemezre történik.
 
 | Billentyű | Irány | Joystick |
 | :-- | :-- | :-- |
-| Q | Balra | Joystick balra |
-| A | Jobbra | Joystick jobbra |
-| O | Fel | Joystick fel |
-| P | Le | Joystick le |
+| Q | Fel | Joystick fel |
+| A | Le | Joystick le |
+| O | Balra | Joystick balra |
+| P | Jobbra | Joystick jobbra |
 | SPACE | Kiválasztás/Tűz | Joystick tűz |
 
 ### Vezérlés módosítása
 
 Erre nincs lehetőség - a billentyűzet és a joystick egyszerre használható.
+
+A TV Computeren a gép beépített joystickja is irányít. Ennek nincs tűzgombja, ezért mellette a SPACE a tűz. Az első joystick-aljzatba dugott külső joystick tűzgombja is működik, a második aljzatot a játék nem figyeli.
 
 ### Játék mentése
 
