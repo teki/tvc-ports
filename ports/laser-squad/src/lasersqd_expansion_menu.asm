@@ -30,22 +30,22 @@ EXPANSION_MENU:
         CALL 6557H
         CALL 6A6DH              ; wait until the menu key is released
 
-EXPANSION_KEY:
+.key:
         CALL TVC_KEY_SCAN
         LD A,E
         LD HL,EXPANSION_KEYS
         LD BC,000AH
         CPIR
-        JR Z,EXPANSION_DIGIT
+        JR Z,.digit
         READ_KEY_ROW 06H        ; TVC keyboard row 6: X at column 2
         BIT 2,A
-        JR NZ,EXPANSION_KEY
+        JR NZ,.key
         XOR A
-        JR EXPANSION_CHOSEN
-EXPANSION_DIGIT:
+        JR .chosen
+.digit:
         LD A,68H+9              ; C counts the keys after the match
         SUB C
-EXPANSION_CHOSEN:
+.chosen:
         PUSH AF
         XOR A
         CALL 0B5BEH             ; key click, as A2AAH

@@ -188,8 +188,8 @@ TVC_RANDOM_BEEP:
         LD A,R
         AND 10H
         LD A,TVC_SPEAKER_OFF
-        JR Z,TVC_RANDOM_BEEP_OUT
+        JR Z,.out
         LD A,TVC_SPEAKER_ON
-TVC_RANDOM_BEEP_OUT:
+.out:
         OUT (06H),A
         RET

@@ -394,7 +394,7 @@ def verify():
         if loader_bytes(symbols["TVC_MULTILOAD"], 2) != b"\xfe\x68":
             raise ValueError("TVC_MULTILOAD does not offer the expansion menu for 68H")
         scenario_id = symbols["TVC_SCENARIO_ID"]
-        if loader_bytes(symbols["TVC_MULTILOAD_ID"], 3) != bytes(
+        if loader_bytes(symbols["TVC_MULTILOAD.ID"], 3) != bytes(
             (0x32, scenario_id & 0xFF, scenario_id >> 8)
         ):
             raise ValueError("TVC_MULTILOAD does not record the block ID in A")

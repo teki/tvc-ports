@@ -68,7 +68,7 @@ TVC_SHOW_LOADING_SCREEN:
         LD HL,TVC_LOADING_SCREEN
         LD DE,8000H
         LD B,3CH               ; 256-byte chunks
-TVC_SHOW_LOADING_SCREEN_CHUNK:
+.chunk:
         PUSH BC
         LD A,(TVC_OLD_MAPPER)
         OR 20H                 ; page 2: U2
@@ -87,7 +87,7 @@ TVC_SHOW_LOADING_SCREEN_CHUNK:
         LDIR
         POP HL
         POP BC
-        DJNZ TVC_SHOW_LOADING_SCREEN_CHUNK
+        DJNZ .chunk
         SET_CRTC 01H,50H        ; R1: 80 displayed bytes
         SET_CRTC 02H,53H        ; R2: sync after a 3-character front porch
         SET_VIDEO_MODE 02H      ; 16-colour mode, preserve sound/control bits
@@ -98,28 +98,28 @@ TVC_SHOW_LOADING_SCREEN_CHUNK:
 ; bright cyan/red TVC border colors used by classic tape-loading displays.
 TVC_LOADING_DELAY:
         LD DE,0606H             ; 1542 passes, approximately 2 seconds total
-TVC_LOADING_DELAY_STRIPE:
+.stripe:
         LD A,E
         AND 01H
-        JR Z,TVC_LOADING_BORDER_CYAN
+        JR Z,.cyan
         LD A,88H               ; bright red border: IxGxRxB
-        JR TVC_LOADING_BORDER_WRITE
-TVC_LOADING_BORDER_CYAN:
+        JR .border
+.cyan:
         LD A,0A2H              ; bright cyan border: IxGxRxB
-TVC_LOADING_BORDER_WRITE:
+.border:
         OUT (00H),A
         PUSH BC
         LD BC,0098H             ; approximately 20 raster lines per color
-TVC_LOADING_DELAY_INNER:
+.inner:
         DEC BC
         LD A,B
         OR C
-        JR NZ,TVC_LOADING_DELAY_INNER
+        JR NZ,.inner
         POP BC
         DEC DE
         LD A,D
         OR E
-        JR NZ,TVC_LOADING_DELAY_STRIPE
+        JR NZ,.stripe
         XOR A
         OUT (00H),A
         RET
@@ -268,24 +268,24 @@ TVC_SHADOW_DEST:
 
 TVC_COPY_8_SHADOW:
         LD B,08H
-TVC_COPY_8_SHADOW_ROW:
+.row:
         LD A,(DE)
         LD (HL),A
         INC DE
         INC H
-        DJNZ TVC_COPY_8_SHADOW_ROW
+        DJNZ .row
         RET
 
 TVC_COPY_4_DOUBLED_SHADOW:
         LD B,04H
-TVC_COPY_4_DOUBLED_ROW:
+.row:
         LD A,(DE)
         LD (HL),A
         INC H
         LD (HL),A
         INC H
         INC DE
-        DJNZ TVC_COPY_4_DOUBLED_ROW
+        DJNZ .row
         RET
 
 TVC_BITMAP_TO_ATTRIBUTE:
@@ -321,7 +321,7 @@ TVC_REDRAW_CELL:
         ADD A,80H
         LD D,A
         LD B,08H
-TVC_REDRAW_ROW:
+.row:
         LD A,(HL)
         PUSH BC
         PUSH HL
@@ -337,33 +337,33 @@ TVC_REDRAW_ROW:
         LD A,E
         ADD A,40H
         LD E,A
-        JR NC,TVC_REDRAW_NEXT
+        JR NC,.next
         INC D
-TVC_REDRAW_NEXT:
+.next:
         INC H
-        DJNZ TVC_REDRAW_ROW
+        DJNZ .row
         RET
 
 ; Input A = Spectrum attribute. Store the corresponding title palette index.
 TVC_SELECT_INK:
         AND 07H
         CP 04H
-        JR Z,TVC_INK_GREEN
+        JR Z,.green
         CP 02H
-        JR Z,TVC_INK_RED
+        JR Z,.red
         CP 07H
-        JR Z,TVC_INK_WHITE
+        JR Z,.white
         LD A,03H               ; visible fallback for cyan/yellow/magenta
-        JR TVC_INK_DONE
-TVC_INK_GREEN:
+        JR .done
+.green:
         LD A,01H
-        JR TVC_INK_DONE
-TVC_INK_RED:
+        JR .done
+.red:
         LD A,02H
-        JR TVC_INK_DONE
-TVC_INK_WHITE:
+        JR .done
+.white:
         LD A,03H
-TVC_INK_DONE:
+.done:
         LD (TVC_TITLE_INK),A
         RET
 
@@ -388,11 +388,11 @@ TVC_ENCODE_NIBBLE:
         LD C,A
         LD A,(TVC_TITLE_INK)
         OR A
-        JR Z,TVC_ENCODE_BLACK
+        JR Z,.black
         DEC A
-        JR Z,TVC_ENCODE_ONE
+        JR Z,.one
         DEC A
-        JR Z,TVC_ENCODE_TWO
+        JR Z,.two
         LD A,C
         AND F0H
         LD C,A
@@ -402,7 +402,7 @@ TVC_ENCODE_NIBBLE:
         RRCA
         OR C
         RET
-TVC_ENCODE_TWO:
+.two:
         LD A,C
         RRCA
         RRCA
@@ -410,25 +410,25 @@ TVC_ENCODE_TWO:
         RRCA
         AND 0FH
         RET
-TVC_ENCODE_ONE:
+.one:
         LD A,C
         AND F0H
         RET
-TVC_ENCODE_BLACK:
+.black:
         XOR A
         RET
 
 TVC_WAIT_ANY_KEY:
         LD B,11
         LD C,00H
-TVC_KEY_ROW_LOOP:
+.row:
         LD A,C
         OUT (03H),A
         IN A,(58H)
         CP 0FFH
         RET NZ
         INC C
-        DJNZ TVC_KEY_ROW_LOOP
+        DJNZ .row
         JR TVC_WAIT_ANY_KEY
 
 TVC_OLD_MAPPER:

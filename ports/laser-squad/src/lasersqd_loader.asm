@@ -117,13 +117,13 @@ LOAD_BLOCK:
         LD DE,19DFH             ; consume the TVC application header
         DOS_CALL 82H,001BH      ; D2H: block input
         OR A
-        JR NZ,LOAD_BLOCK_CLOSE
+        JR NZ,.close
 
         LD BC,(BLOCK_SIZE)
         LD DE,(BLOCK_TARGET)
         DOS_CALL 82H,001BH
 
-LOAD_BLOCK_CLOSE:
+.close:
         PUSH AF                 ; preserve read status across close
         DOS_CALL 04H,001BH      ; D4H: close
         DI                      ; LS1 runs before TVC_END_DOS is resident
@@ -156,19 +156,19 @@ LOAD_NATIVE_GRAPHICS:
         LD DE,19DFH
         DOS_CALL 82H,TVC_END_DOS
         OR A
-        JR NZ,LOAD_NATIVE_GRAPHICS_CLOSE
+        JR NZ,.close
 
         LD BC,TVC_LARGE_NATIVE_LOW_SIZE
         LD DE,TVC_LARGE_NATIVE_LOW_RUN
         DOS_CALL 82H,TVC_END_DOS
         OR A
-        JR NZ,LOAD_NATIVE_GRAPHICS_CLOSE
+        JR NZ,.close
 
         LD BC,TVC_LARGE_NATIVE_HIGH_SIZE
         LD DE,TVC_LARGE_NATIVE_HIGH_RUN
         DOS_CALL 82H,TVC_END_DOS
 
-LOAD_NATIVE_GRAPHICS_CLOSE:
+.close:
         PUSH AF
         DOS_CALL 04H,TVC_END_DOS
         POP AF
@@ -225,7 +225,7 @@ TVC_SAVE_GAME:
 
         LD HL,TVC_SAVE_HEADER
         LD B,10H
-TVC_SAVE_HEADER_NEXT:
+.header_next:
         LD C,(HL)
         PUSH BC
         PUSH HL
@@ -234,15 +234,15 @@ TVC_SAVE_HEADER_NEXT:
         POP HL
         POP BC
         OR A
-        JR NZ,TVC_SAVE_CLOSE
+        JR NZ,.close
         INC HL
-        DJNZ TVC_SAVE_HEADER_NEXT
+        DJNZ .header_next
 
         LD BC,49DFH
         LD DE,0B621H
         LD A,52H               ; block output
         CALL TVC_END_DOS
-TVC_SAVE_CLOSE:
+.close:
         PUSH AF
         LD A,54H               ; close output file
         CALL TVC_END_DOS
@@ -343,54 +343,54 @@ TVC_KEY_SCAN:
         LD DE,0FFFFH
 
         BIT 6,H                 ; TVC 1 -> Spectrum KEY-SCAN 24H
-        JR Z,TVC_KEY_SCAN_1
+        JR Z,.key1
         BIT 2,H                 ; TVC 2 -> 1CH
-        JR Z,TVC_KEY_SCAN_2
+        JR Z,.key2
         BIT 1,H                 ; TVC 3 -> 14H
-        JR Z,TVC_KEY_SCAN_3
+        JR Z,.key3
         BIT 7,H                 ; TVC 4 -> 0CH
-        JR Z,TVC_KEY_SCAN_4
+        JR Z,.key4
         BIT 0,H                 ; TVC 5 -> 04H
-        JR Z,TVC_KEY_SCAN_5
+        JR Z,.key5
         BIT 3,H                 ; TVC 0 -> 23H
-        JR Z,TVC_KEY_SCAN_0
+        JR Z,.key0
         BIT 2,L                 ; TVC 9 -> 1BH
-        JR Z,TVC_KEY_SCAN_9
+        JR Z,.key9
         BIT 1,L                 ; TVC 8 -> 13H
-        JR Z,TVC_KEY_SCAN_8
+        JR Z,.key8
         BIT 7,L                 ; TVC 7 -> 0BH
-        JR Z,TVC_KEY_SCAN_7
+        JR Z,.key7
         BIT 4,H                 ; TVC 6 -> 03H
-        JR Z,TVC_KEY_SCAN_6
+        JR Z,.key6
         RET
-TVC_KEY_SCAN_1:
+.key1:
         LD E,24H
         RET
-TVC_KEY_SCAN_2:
+.key2:
         LD E,1CH
         RET
-TVC_KEY_SCAN_3:
+.key3:
         LD E,14H
         RET
-TVC_KEY_SCAN_4:
+.key4:
         LD E,0CH
         RET
-TVC_KEY_SCAN_5:
+.key5:
         LD E,04H
         RET
-TVC_KEY_SCAN_0:
+.key0:
         LD E,23H
         RET
-TVC_KEY_SCAN_9:
+.key9:
         LD E,1BH
         RET
-TVC_KEY_SCAN_8:
+.key8:
         LD E,13H
         RET
-TVC_KEY_SCAN_7:
+.key7:
         LD E,0BH
         RET
-TVC_KEY_SCAN_6:
+.key6:
         LD E,03H
         RET
 
@@ -538,54 +538,54 @@ TVC_GAME_KEYS:
 
         READ_KEY_ROW 02H        ; row 2: Q at column 6
         BIT 6,A
-        JR NZ,TVC_GAME_KEYS_A
+        JR NZ,.a
         RES 1,E
 
-TVC_GAME_KEYS_A:
+.a:
         READ_KEY_ROW 04H        ; row 4: A at column 6
         BIT 6,A
-        JR NZ,TVC_GAME_KEYS_OP
+        JR NZ,.op
         RES 2,E
 
-TVC_GAME_KEYS_OP:
+.op:
         READ_KEY_ROW 03H        ; row 3: O at column 2, P at column 6
         BIT 2,A
-        JR NZ,TVC_GAME_KEYS_P
+        JR NZ,.p
         RES 4,E
-TVC_GAME_KEYS_P:
+.p:
         BIT 6,A
-        JR NZ,TVC_GAME_KEYS_SPACE
+        JR NZ,.space
         RES 3,E
 
-TVC_GAME_KEYS_SPACE:
+.space:
         READ_KEY_ROW 07H        ; row 7: Space at column 5
         BIT 5,A
-        JR NZ,TVC_GAME_KEYS_JOYSTICK
+        JR NZ,.joystick
         RES 0,E
 
-TVC_GAME_KEYS_JOYSTICK:
+.joystick:
         READ_KEY_ROW 08H        ; row 8: fire/up/down/right/left
         BIT 3,A                 ; external joystick fire
-        JR NZ,TVC_GAME_KEYS_UP
+        JR NZ,.up
         RES 0,E
-TVC_GAME_KEYS_UP:
+.up:
         BIT 1,A                 ; Up
-        JR NZ,TVC_GAME_KEYS_DOWN
+        JR NZ,.down
         RES 1,E
-TVC_GAME_KEYS_DOWN:
+.down:
         BIT 2,A                 ; Down
-        JR NZ,TVC_GAME_KEYS_RIGHT
+        JR NZ,.right
         RES 2,E
-TVC_GAME_KEYS_RIGHT:
+.right:
         BIT 5,A                 ; Right
-        JR NZ,TVC_GAME_KEYS_LEFT
+        JR NZ,.left
         RES 3,E
-TVC_GAME_KEYS_LEFT:
+.left:
         BIT 6,A                 ; Left
-        JR NZ,TVC_GAME_KEYS_DONE
+        JR NZ,.done
         RES 4,E
 
-TVC_GAME_KEYS_DONE:
+.done:
         LD BC,7FFEH            ; match the original handler's return state
         LD D,00H
         LD A,E
@@ -599,7 +599,7 @@ TVC_GAME_KEYS_DONE:
 ; failure flag then makes B1C3H redraw the scenario menu.
 TVC_MULTILOAD:
         CP 68H
-        JR NZ,TVC_MULTILOAD_ID
+        JR NZ,.id
         LD DE,TVC_EXPANSION_NAME
         LD HL,0000H             ; no U3 half
         CALL TVC_LOAD_PAYLOAD
@@ -608,7 +608,7 @@ TVC_MULTILOAD:
         CALL 0B621H
         OR A                    ; 00H: X, back to the scenario menu
         JP Z,TVC_MULTILOAD_FAIL
-TVC_MULTILOAD_ID:
+.id:
         LD (TVC_SCENARIO_ID),A
         CALL TVC_SCENARIO_NAMES
         JP NZ,TVC_MULTILOAD_FAIL
@@ -627,11 +627,11 @@ TVC_MULTILOAD_ID:
 ; NZ for any other ID.
 TVC_SCENARIO_NAMES:
         CP 67H                  ; saved game
-        JR Z,TVC_SCENARIO_NAMES_BAD
+        JR Z,.bad
         CP 64H
-        JR C,TVC_SCENARIO_NAMES_BAD
+        JR C,.bad
         CP 72H
-        JR NC,TVC_SCENARIO_NAMES_BAD
+        JR NC,.bad
         LD C,A
         RRCA
         RRCA
@@ -645,7 +645,7 @@ TVC_SCENARIO_NAMES:
         LD HL,TVC_GRAPHICS_NAME
         XOR A
         RET
-TVC_SCENARIO_NAMES_BAD:
+.bad:
         OR A                    ; every rejected ID is nonzero
         RET
 
@@ -709,13 +709,13 @@ TVC_APPLY_PALETTE:
         LD HL,TVC_PALETTES
         LD BC,0060H
         LD E,04H
-TVC_APPLY_PALETTE_NEXT:
+.next:
         LD A,(HL)
         OUT (C),A
         INC HL
         INC C
         DEC E
-        JR NZ,TVC_APPLY_PALETTE_NEXT
+        JR NZ,.next
         JP TVC_BUILD_ATTRIBUTE_TABLE
 
 TVC_PALETTES:
@@ -741,7 +741,7 @@ TVC_BUILD_ATTRIBUTE_TABLE:
         RET Z
         LD (HL),A
         XOR A
-TVC_BUILD_ATTRIBUTE_NEXT:
+.next:
         PUSH AF
         CALL TVC_SELECT_INK
         LD A,(TVC_INK_SLOT)
@@ -765,7 +765,7 @@ TVC_BUILD_ATTRIBUTE_NEXT:
         POP AF
         INC A
         CP 40H
-        JR NZ,TVC_BUILD_ATTRIBUTE_NEXT
+        JR NZ,.next
         RET
 
 ; Replacement for the hardware-specific body at 602DH. The retired Spectrum
@@ -793,11 +793,11 @@ TVC_CLEAR_SCREEN:
         LD SP,0B000H
         LD HL,0000H
         LD B,00H                ; 256 passes of 48 bytes
-TVC_CLEAR_FILL:
+.fill:
         REPT 24
         PUSH HL
         ENDR
-        DJNZ TVC_CLEAR_FILL
+        DJNZ .fill
         LD SP,(TVC_CLEAR_SP)
         POP AF
         LD (0003H),A
@@ -905,7 +905,7 @@ TVC_DRAW_NORMAL:
         LD HL,(5CFEH)
         LD A,(5D00H)
         CALL TVC_TEXT_CELL
-TVC_DRAW_NORMAL_ROW:
+.row:
         LD A,(DE)
         AND B
         XOR C
@@ -920,10 +920,10 @@ TVC_DRAW_NORMAL_ROW:
         LD A,L                  ; next raster; the cell ends on an even page
         ADD A,3FH
         LD L,A
-        JR NC,TVC_DRAW_NORMAL_ROW
+        JR NC,.row
         INC H
         BIT 0,H
-        JR NZ,TVC_DRAW_NORMAL_ROW
+        JR NZ,.row
         CALL TVC_TEXT_DONE
         POP BC
         LD B,00H
@@ -957,7 +957,7 @@ TVC_DRAW_DOUBLE:
 ; the attribute, L the row, H the column. DE advances by eight bytes.
 TVC_DRAW_DOUBLE_HALF:
         CALL TVC_TEXT_CELL
-TVC_DRAW_DOUBLE_ROW:
+.row:
         LD A,(DE)
         AND B
         XOR C
@@ -977,10 +977,10 @@ TVC_DRAW_DOUBLE_ROW:
         LD A,L
         ADD A,3FH
         LD L,A
-        JR NC,TVC_DRAW_DOUBLE_ROW
+        JR NC,.row
         INC H
         BIT 0,H
-        JR NZ,TVC_DRAW_DOUBLE_ROW
+        JR NZ,.row
 TVC_TEXT_DONE:
         RESTORE_PAGING TVC_NATIVE_MAPPER
         RET
@@ -1101,14 +1101,14 @@ TVC_PLOT_PIXEL:
         LD A,H                  ; B = 88H >> (X AND 3)
         RRCA
         LD A,88H
-        JR NC,TVC_PLOT_MASK_BIT1
+        JR NC,.mask_bit1
         RRCA
-TVC_PLOT_MASK_BIT1:
+.mask_bit1:
         BIT 1,H
-        JR Z,TVC_PLOT_MASK_DONE
+        JR Z,.mask_done
         RRCA
         RRCA
-TVC_PLOT_MASK_DONE:
+.mask_done:
         LD B,A
         LD A,L                  ; HL = 8000H + Y*64 + X/4
         RRCA
@@ -1133,42 +1133,42 @@ TVC_PLOT_MASK_DONE:
         OUT (02H),A
         LD A,(5DA6H)
         CP 01H
-        JR Z,TVC_PLOT_CLEAR
+        JR Z,.clear
         CP 02H
-        JR Z,TVC_PLOT_INVERT
+        JR Z,.invert
         ; A Spectrum bit is set wherever the pixel is not paper, whatever ink
         ; drew it: the cell's attribute may have changed since (wall pixels
         ; under a trajectory or crosshair attribute still block shots).
         LD A,(HL)
         XOR E
         AND B
-        JR Z,TVC_PLOT_STORE_COLLISION
+        JR Z,.store_collision
         LD A,0F0H               ; L bit 0 is X bit 2: select 80H >> (X AND 7)
         BIT 0,L
-        JR Z,TVC_PLOT_COLLISION
+        JR Z,.collision
         LD A,0FH
-TVC_PLOT_COLLISION:
+.collision:
         AND B
-TVC_PLOT_STORE_COLLISION:
+.store_collision:
         LD (5DA5H),A
         LD A,(HL)
         XOR D
         AND B
-        JR TVC_PLOT_WRITE
-TVC_PLOT_INVERT:
+        JR .write
+.invert:
         LD A,D                  ; toggle by ink XOR paper: paper and ink swap,
         XOR E                   ; any other color changes reversibly, so a
         AND B                   ; second XOR restores walls under the cross
-        JR TVC_PLOT_WRITE
-TVC_PLOT_CLEAR:
+        JR .write
+.clear:
         LD A,(HL)
         XOR E
         AND B
-TVC_PLOT_WRITE:
+.write:
         XOR (HL)
         LD (HL),A
         LD E,A
-TVC_PLOT_RESTORE:
+.restore:
         LD A,C
         LD (0003H),A
         OUT (02H),A
@@ -1195,21 +1195,21 @@ TVC_RECOLOR_ATTRIBUTE_CELL:
         LD C,A
         LD A,(TVC_OLD_PAPER_SLOT)
         CP C
-        JR NZ,TVC_RECOLOR_NO_SWAP
+        JR NZ,.no_swap
         LD A,(TVC_PAPER_SLOT)
         LD C,A
         LD A,(TVC_OLD_INK_SLOT)
         CP C
-        JR NZ,TVC_RECOLOR_NO_SWAP
+        JR NZ,.no_swap
         CALL TVC_SLOT_PATTERN
         LD C,A
         LD A,(TVC_OLD_PAPER_SLOT)
         CALL TVC_SLOT_PATTERN
         XOR C
-        JR TVC_RECOLOR_SET_XOR
-TVC_RECOLOR_NO_SWAP:
+        JR .set_xor
+.no_swap:
         XOR A                    ; collision fallback keeps the rendered pair
-TVC_RECOLOR_SET_XOR:
+.set_xor:
         LD (TVC_RECOLOR_DELTA),A
         MAP_VID0_SAVING TVC_NATIVE_MAPPER
         LD HL,(TVC_NATIVE_ROW)
@@ -1217,7 +1217,7 @@ TVC_RECOLOR_SET_XOR:
         LD A,(TVC_RECOLOR_DELTA)
         LD C,A
         LD B,08H
-TVC_RECOLOR_ROW:
+.row:
         LD A,(HL)
         XOR C
         LD (HL),A
@@ -1228,10 +1228,10 @@ TVC_RECOLOR_ROW:
         LD A,L
         ADD A,3FH
         LD L,A
-        JR NC,TVC_RECOLOR_NEXT
+        JR NC,.next
         INC H
-TVC_RECOLOR_NEXT:
-        DJNZ TVC_RECOLOR_ROW
+.next:
+        DJNZ .row
         RESTORE_PAGING TVC_NATIVE_MAPPER
         RET
 
@@ -1256,13 +1256,13 @@ TVC_DRAW_LARGE_LOOKUP_MAPPED:
         OR A
         SBC HL,DE
         LD H,TVC_MAP_COLUMN_PAGE
-        JR Z,TVC_DRAW_LARGE_COLUMN
+        JR Z,.column
         LD HL,0E65FH
         OR A
         SBC HL,DE
         JR NZ,TVC_DRAW_LARGE_GLYPH_MAPPED
         LD H,TVC_TEMP_COLUMN_PAGE
-TVC_DRAW_LARGE_COLUMN:
+.column:
         LD L,B
         LD A,(HL)
         CP 0FEH
@@ -1278,10 +1278,10 @@ TVC_DRAW_LARGE_GLYPH_MAPPED:
 TVC_DRAW_LARGE_TILE:
         LD DE,TVC_LARGE_NATIVE_LOW_RUN
         CP 59H
-        JR C,TVC_DRAW_LARGE_DESCRIPTOR_LOW
+        JR C,.low
         SUB 59H
         LD DE,TVC_LARGE_NATIVE_HIGH_RUN
-TVC_DRAW_LARGE_DESCRIPTOR_LOW:
+.low:
         RRCA                    ; HL = A*64 for A below 60H
         RRCA
         LD H,A
@@ -1309,9 +1309,9 @@ TVC_DRAW_LARGE_SOURCE_MAPPED:
         ADD A,20H
         LD C,A
         LD A,(5D00H)
-        JR NC,TVC_DRAW_LARGE_LOWER_ATTRIBUTE
+        JR NC,.lower_attribute
         INC B
-TVC_DRAW_LARGE_LOWER_ATTRIBUTE:
+.lower_attribute:
         LD (BC),A
         DEC C
         LD (BC),A
@@ -1323,7 +1323,7 @@ TVC_DRAW_LARGE_LOWER_ATTRIBUTE:
 ; VID0 incur video wait states. LDI's BC count ends the tile.
 TVC_COPY_LARGE_SCANLINES:
         LD BC,0040H
-TVC_COPY_LARGE_ROW:
+.row:
         LDI
         LDI
         LDI
@@ -1332,9 +1332,9 @@ TVC_COPY_LARGE_ROW:
         LD A,E
         ADD A,3CH
         LD E,A
-        JR NC,TVC_COPY_LARGE_ROW
+        JR NC,.row
         INC D
-        JR TVC_COPY_LARGE_ROW
+        JR .row
 
 ; Writable state kept inside the support image. The native large table
 ; begins at 2880H; an ASSERT at the end of the image rejects any overlap.
@@ -1394,35 +1394,35 @@ TVC_LOAD_PAYLOAD:
         LD DE,19DFH
         CALL TVC_READ_OPEN_BLOCK
         OR A
-        JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
+        JR NZ,.close
 
         LD BC,0C000H-0B621H     ; 09DFH, last byte BFFF
         LD DE,0B621H
         CALL TVC_READ_OPEN_BLOCK
         OR A
-        JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
+        JR NZ,.close
 
         LD DE,(TVC_LOAD_PAYLOAD_U3)
-TVC_LOAD_GAME_PAYLOAD_CHUNK:
+.chunk:
         LD A,D                  ; zero: past FFFFH, or no U3 half requested
         OR E
-        JR Z,TVC_LOAD_GAME_PAYLOAD_CLOSE
+        JR Z,.close
         PUSH DE
         LD BC,1000H
         LD DE,TVC_LARGE_NATIVE_LOW_RUN
         CALL TVC_READ_OPEN_BLOCK
         POP HL
         OR A
-        JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
+        JR NZ,.close
         ; TVC_END_DOS already restored B0H, so C000H is U3 for this copy.
         LD D,H
         LD E,L
         LD HL,TVC_LARGE_NATIVE_LOW_RUN
         LD BC,1000H
         LDIR
-        JR TVC_LOAD_GAME_PAYLOAD_CHUNK
+        JR .chunk
 
-TVC_LOAD_GAME_PAYLOAD_CLOSE:
+.close:
         PUSH AF
         DOS_CALL 04H,TVC_END_DOS
         POP AF
@@ -1504,7 +1504,7 @@ TVC_SET_LARGE_CONVERT_COLOR:
         LD (TVC_CONVERT_PAIR),BC
         LD D,TVC_CONVERT_TABLE_PAGE
         LD HL,TVC_CONVERT_TABLE_RUN+0FH
-TVC_SET_LARGE_CONVERT_ENTRY:
+.entry:
         LD A,L
         RLCA
         RLCA
@@ -1517,7 +1517,7 @@ TVC_SET_LARGE_CONVERT_ENTRY:
         LD (HL),A
         LD (DE),A
         DEC L
-        JP P,TVC_SET_LARGE_CONVERT_ENTRY
+        JP P,.entry
         RET
 
 ; Expand four quadrant-ordered Spectrum blocks into sixteen contiguous
@@ -1533,17 +1533,17 @@ TVC_CONVERT_LARGE_SOURCE:
         LD A,E
         ADD A,20H
         LD E,A
-        JR NC,TVC_CONVERT_LARGE_BOTTOM_LEFT
+        JR NC,.bottom_left
         INC D
-TVC_CONVERT_LARGE_BOTTOM_LEFT:
+.bottom_left:
         CALL TVC_CONVERT_LARGE_QUADRANT
         LD DE,(TVC_LARGE_CONVERT_DEST)
         LD A,E
         ADD A,22H
         LD E,A
-        JR NC,TVC_CONVERT_LARGE_BOTTOM_RIGHT
+        JR NC,.bottom_right
         INC D
-TVC_CONVERT_LARGE_BOTTOM_RIGHT:
+.bottom_right:
         CALL TVC_CONVERT_LARGE_QUADRANT
         LD DE,(TVC_LARGE_CONVERT_DEST)
         LD A,E
@@ -1558,7 +1558,7 @@ TVC_CONVERT_LARGE_BOTTOM_RIGHT:
 ; carry and the quadrant ends when the row field (E AND 1CH) wraps to zero.
 TVC_CONVERT_LARGE_QUADRANT:
         LD B,TVC_CONVERT_TABLE_PAGE
-TVC_CONVERT_LARGE_BYTE:
+.byte:
         LD A,(HL)
         AND 0F0H
         LD C,A
@@ -1575,7 +1575,7 @@ TVC_CONVERT_LARGE_BYTE:
         ADD A,03H
         LD E,A
         AND 1CH
-        JR NZ,TVC_CONVERT_LARGE_BYTE
+        JR NZ,.byte
         RET
 
 ; Last delta/paper pair in the B000H table. A delta of 01H is impossible, so

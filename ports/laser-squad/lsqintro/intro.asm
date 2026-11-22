@@ -167,14 +167,14 @@ START:
         ; STARS address.
         LD HL,STARS
         LD B,32
-PLOT_STARS:
+.plot_stars:
         LD E,(HL)
         INC HL
         LD D,(HL)
         INC HL
         LD A,80H
         LD (DE),A
-        DJNZ PLOT_STARS
+        DJNZ .plot_stars
 
         ; Start the stars, the tune and the frame counter.
         LD HL,STARS
@@ -214,9 +214,9 @@ PLOT_STARS:
 MAIN:
         LD HL,FRAMES
         LD A,(HL)
-MAIN_WAIT:
+.wait:
         CP (HL)
-        JR Z,MAIN_WAIT             ; until CUR16 counts a frame
+        JR Z,.wait             ; until CUR16 counts a frame
 
         ; Space ends the intro: keyboard row 7, bit 5, active low. The top
         ; half of port 03H keeps the firmware's value from its mirror.
@@ -238,9 +238,9 @@ MAIN_WAIT:
         OR A
         SBC HL,BC                  ; past the end?
         POP HL
-        JR NZ,FEED_NEXT
+        JR NZ,.feed_next
         LD HL,FEEDTAB              ; yes: from the start of the message
-FEED_NEXT:
+.feed_next:
         LD (FEED_P),HL
         LD A,(FRAMES)
         AND 7
@@ -255,7 +255,7 @@ FEED_NEXT:
         ; its line, and draw it again. STAR_P walks round the 32 stars.
         LD HL,(STAR_P)
         LD B,STAR_MOVES
-STAR_MOVE:
+.star_move:
         LD E,(HL)
         INC L
         LD D,(HL)                  ; DE = the star's video RAM address
@@ -263,14 +263,14 @@ STAR_MOVE:
         LD (DE),A                  ; erase it
         LD A,E
         AND 63                     ; at the left edge?
-        JR Z,STAR_WRAP
+        JR Z,.star_wrap
         DEC E                      ; no: one byte left
-        JR STAR_DRAW
-STAR_WRAP:
+        JR .star_draw
+.star_wrap:
         LD A,E
         OR 63                      ; yes: to the right edge of the same line
         LD E,A
-STAR_DRAW:
+.star_draw:
         LD A,80H
         LD (DE),A                  ; draw it
         LD (HL),D
@@ -281,7 +281,7 @@ STAR_DRAW:
         LD A,L
         AND 63                     ; next star, wrapping after 32
         LD L,A
-        DJNZ STAR_MOVE
+        DJNZ .star_move
         LD (STAR_P),HL
 
         ; Shift the text one pixel left. It is 8 rows of 64 bytes at TEXT,
@@ -294,7 +294,7 @@ STAR_DRAW:
         LD HL,TEXT+511             ; last byte of the bottom text row
         LD DE,FEED                 ; FEED+0 feeds row 7, FEED+7 row 0
         LD B,8
-SCROLL_ROW:
+.scroll_row:
         EX DE,HL
         SLA (HL)                   ; carry = the row's next pixel
         INC L                      ; the next row's FEED byte
@@ -304,7 +304,7 @@ SCROLL_ROW:
         DEC HL                     ; DEC HL also crosses BB00H to BAFFH
         ENDR
         DEC B
-        JP NZ,SCROLL_ROW
+        JP NZ,.scroll_row
         JP MAIN
 
         ; Step the tune, once a frame from the main loop. Every TEMPO
@@ -369,10 +369,10 @@ EXIT:
         LD A,(SAVED_IRQ+2)
         LD (003AH),A               ; the firmware's IM 1 entry
         ; Wait for Space to be released, so BASIC does not read it.
-EXIT_RELEASE:
+.release:
         READ_KEY_ROW 07H
         BIT 5,A
-        JR Z,EXIT_RELEASE
+        JR Z,.release
         LD A,(0B11H)
         OUT (03H),A
         LD A,(0003H)
