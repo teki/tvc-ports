@@ -14,9 +14,8 @@ PORT_ROOT = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = PORT_ROOT.parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from media import read_tap_block_data, read_tvc_cas, read_z80_memory, write_tvc_cas
+from media import read_tap_block_data, read_z80_memory, write_tvc_cas
 from graphics import (
-    FONT_NATIVE_SIZE,
     LARGE_HIGH_SIZE,
     LARGE_LOW_SIZE,
     extract_main_font,
@@ -46,10 +45,8 @@ DISK = OUT_DIR / "lasersqd_tvc.dsk"
 LOADER_CAS = WORK_DIR / "lasersqd_loader.cas"
 FIRST_BLOCK_CAS = WORK_DIR / "lasersqd_ls_7530_tvc.cas"
 SECOND_BLOCK_CAS = WORK_DIR / "lasersqd_lscode_5e28_tvc.cas"
-LOADER_BOOTSTRAP_ASM = SRC_DIR / "lasersqd_loader.asm"
 LOADER_BOOTSTRAP_TOML = WORK_DIR / "lasersqd_loader_bootstrap.toml"
 TVC_SUPPORT_TOML = WORK_DIR / "lasersqd_tvc_support.toml"
-TVC_FONT_TOML = WORK_DIR / "lasersqd_tvc_font.toml"
 TVC_HIDDEN_VIDEO_TOML = WORK_DIR / "lasersqd_tvc_hidden_video.toml"
 
 FIRST_BLOCK_ADDR = 0x7530
@@ -57,8 +54,6 @@ LOADING_SCREEN_ADDR = 0x7F00   # TVC_LOADING_SCREEN in lasersqd_ls_7530_tvc.asm
 SECOND_BLOCK_ADDR = 0x5E28
 FIRST_BLOCK_DISK_NAME = "LS1.CAS"
 SECOND_BLOCK_DISK_NAME = "LS2.CAS"
-TVC_SUPPORT_ADDR = 0x21BC
-EXPANSION_MENU_ADDR = 0xB621
 EXPANSION_MENU_SIZE = 0xC000 - 0xB621  # TVC_LOAD_PAYLOAD reads B621H-BFFFH
 SCENARIO_PAYLOAD_SIZE = 0x49DF
 SCENARIO_PAYLOAD_ADDR = 0xB621
@@ -93,23 +88,19 @@ def scenario_payloads():
     return scenarios
 
 
-def build_expansion_menu(support_addresses):
-    """Assemble EXP.CAS, padded to the B621H-BFFFH read that loads it."""
-    menu_toml = WORK_DIR / "lasersqd_expansion_menu.toml"
+def assemble(source, output, *options):
+    """Assemble src/<source>, finding build/ outputs for INCBIN and IMPORT."""
     run(
         "rtvc-asm",
-        [
-            "--origin", "B621H", str(SRC_DIR / "lasersqd_expansion_menu.asm"),
-            "-d", f"TVC_KEY_SCAN={support_addresses['TVC_KEY_SCAN']:04X}H",
-            "-o", str(menu_toml),
-        ],
+        [*options, "-I", str(WORK_DIR), str(SRC_DIR / source), "-o", str(output)],
     )
-    segment = parse_rtvc_toml(menu_toml)["segments"]
-    if len(segment) != 1 or segment[0]["addr"] != EXPANSION_MENU_ADDR:
-        raise ValueError("expansion menu must be one segment at B621H")
-    menu = bytes(segment[0]["bytes"])
-    if len(menu) > EXPANSION_MENU_SIZE:
-        raise ValueError("expansion menu exceeds B621H-BFFFH")
+
+
+def build_expansion_menu():
+    """Assemble EXP.CAS, padded to the B621H-BFFFH read that loads it."""
+    menu_toml = WORK_DIR / "lasersqd_expansion_menu.toml"
+    assemble("lasersqd_expansion_menu.asm", menu_toml)
+    menu = read_single_segment(menu_toml)
     cas_path = WORK_DIR / "exp.cas"
     write_tvc_cas(cas_path, menu + bytes(EXPANSION_MENU_SIZE - len(menu)))
     return cas_path
@@ -120,36 +111,22 @@ def run(name, args):
 
 
 def build_first_block(first_block_toml, first_block_bin):
+    """Overlay the TVC patches on the original LS block, then add the picture."""
     original_toml = WORK_DIR / "lasersqd_ls_7530_original.toml"
     patch_toml = WORK_DIR / "lasersqd_ls_7530_tvc_patches.toml"
-    run(
-        "rtvc-asm",
-        [
-            "--origin", "7530H", str(SRC_DIR / "lasersqd_ls_7530.asm"),
-            "-o", str(original_toml),
-        ],
-    )
+    assemble("lasersqd_ls_7530.asm", original_toml)
     block = bytearray(read_single_segment(original_toml))
-    run(
-        "rtvc-asm",
-        [
-            "--origin", "7530H", str(SRC_DIR / "lasersqd_ls_7530_tvc.asm"),
-            "-o", str(patch_toml),
-        ],
-    )
-    patches = parse_rtvc_toml(patch_toml).get("segments", [])
-    for segment in patches:
+    assemble("lasersqd_ls_7530_tvc.asm", patch_toml)
+    for segment in parse_rtvc_toml(patch_toml)["segments"]:
         offset = segment["addr"] - FIRST_BLOCK_ADDR
         if offset < 0:
             raise ValueError(f"first-stage patch begins below {FIRST_BLOCK_ADDR:04X}H")
         end = offset + len(segment["bytes"])
         if end > len(block):
-            block.extend([0x00] * (end - len(block)))
+            block.extend(bytes(end - len(block)))
         block[offset:end] = bytes(segment["bytes"])
-    picture_offset = LOADING_SCREEN_ADDR - FIRST_BLOCK_ADDR
-    if len(block) > picture_offset:
-        raise ValueError(f"first-stage code overlaps the loading screen at {LOADING_SCREEN_ADDR:04X}H")
-    block.extend([0x00] * (picture_offset - len(block)))
+    # lasersqd_ls_7530_tvc.asm asserts that its code ends below the picture.
+    block.extend(bytes(LOADING_SCREEN_ADDR - FIRST_BLOCK_ADDR - len(block)))
     block.extend(cpc_loading_screen(source_cdt()))
     first_block_bin.write_bytes(block)
     write_single_segment(
@@ -160,24 +137,16 @@ def build_first_block(first_block_toml, first_block_bin):
     )
 
 
-def build_second_block(second_block_toml, second_block_bin, support_addresses):
+def build_second_block(second_block_toml, second_block_bin):
+    """Overlay the TVC patches on the original LSCODE block."""
     source_tap = SOURCES_DIR / "LASERSQD.TAP"
     patch_toml = WORK_DIR / "lasersqd_lscode_5e28_tvc_patches.toml"
     block = bytearray(read_tap_block_data(source_tap, 5))
     if len(block) != 0x57F9:
         raise ValueError(f"unexpected LSCODE size {len(block):04X}H")
-    definitions = []
-    for name, address in support_addresses.items():
-        definitions.extend(["-d", f"{name}={address:04X}H"])
-    run(
-        "rtvc-asm",
-        [
-            "--origin", "5E28H", str(SRC_DIR / "lasersqd_lscode_5e28_tvc.asm"),
-            *definitions,
-            "-o", str(patch_toml),
-        ],
-    )
-    for segment in parse_rtvc_toml(patch_toml).get("segments", []):
+    # The patches IMPORT the loader's symbols, so the loader is built first.
+    assemble("lasersqd_lscode_5e28_tvc.asm", patch_toml)
+    for segment in parse_rtvc_toml(patch_toml)["segments"]:
         offset = segment["addr"] - SECOND_BLOCK_ADDR
         end = offset + len(segment["bytes"])
         if offset < 0 or end > len(block):
@@ -193,154 +162,38 @@ def build_second_block(second_block_toml, second_block_bin, support_addresses):
 
 
 def build_loader_cas(first_block_size, second_block_size, native_font):
+    """Assemble LOADER.CAS and its TOML, with the converted font INCBINed."""
+    (WORK_DIR / "lasersqd_tvc_font.bin").write_bytes(native_font)
     definitions = [
         "-d", f"FIRST_BLOCK_SIZE={first_block_size:04X}H",
         "-d", f"SECOND_BLOCK_SIZE={second_block_size:04X}H",
     ]
-    run(
-        "rtvc-asm",
-        [
-            "--format",
-            "cas",
-            *definitions,
-            str(LOADER_BOOTSTRAP_ASM),
-            "-o",
-            str(LOADER_CAS),
-        ]
-    )
-    run(
-        "rtvc-asm",
-        [
-            *definitions,
-            str(LOADER_BOOTSTRAP_ASM),
-            "-o",
-            str(LOADER_BOOTSTRAP_TOML),
-        ]
-    )
-    document = parse_rtvc_toml(LOADER_BOOTSTRAP_TOML)
-    symbols = document["symbols"]
-    hidden_code_start = symbols["TVC_HIDDEN_CODE_IMAGE"]
-    hidden_end = symbols["TVC_HIDDEN_CODE_IMAGE_END"]
-    if hidden_end - hidden_code_start > 0x400:
-        raise ValueError("loader hidden VID0 copy engine exceeds its 1 KiB reservation")
-    font_start = symbols["TVC_NATIVE_FONT"]
-    font_end = symbols["TVC_NATIVE_FONT_END"]
-    if font_end - font_start != FONT_NATIVE_SIZE:
-        raise ValueError("loader native-font reservation has the wrong size")
-    if font_end > TVC_SUPPORT_ADDR:
-        raise ValueError("loader native font overlaps resident TVC support")
-    if len(native_font) != FONT_NATIVE_SIZE:
-        raise ValueError("converted native font has the wrong size")
-    cas = read_tvc_cas(LOADER_CAS)
-    offset = font_start - cas.load_address
-    end = offset + len(native_font)
-    if offset < 0 or end > len(cas.payload):
-        raise ValueError("loader native-font reservation lies outside its payload")
-    payload = bytearray(cas.payload)
-    if any(payload[offset:end]):
-        raise ValueError("loader native-font reservation is not empty")
-    payload[offset:end] = native_font
-    write_tvc_cas(
-        LOADER_CAS,
-        payload,
-        file_type=cas.file_type,
-        auto_run=cas.auto_run,
-        load_address=cas.load_address,
-    )
-    write_single_segment(
-        TVC_FONT_TOML,
-        "offline-converted LSCODE printable font",
-        font_start,
-        native_font,
-    )
+    assemble("lasersqd_loader.asm", LOADER_CAS, "--format", "cas", *definitions)
+    assemble("lasersqd_loader.asm", LOADER_BOOTSTRAP_TOML, *definitions)
 
 
-def loader_support_addresses():
-    document = parse_rtvc_toml(LOADER_BOOTSTRAP_TOML)
-    symbols = document.get("symbols", {})
-    source_base = symbols["TVC_SUPPORT_IMAGE"]
-    names = (
-        "TVC_MAIN_ENTRY",
-        "TVC_KEY_SCAN",
-        "TVC_CONTROLS_SKIP",
-        "TVC_TEAM_SETUP_CLEAR",
-        "TVC_PLACEMENT_SCREEN_CLEAR",
-        "TVC_MOVEMENT_SCREEN_CLEAR",
-        "TVC_MOVEMENT_COMPLETE",
-        "TVC_FIRE_SCREEN_CLEAR",
-        "TVC_FIRE_SCREEN_EXIT",
-        "TVC_UNIT_INFO_SCREEN_CLEAR",
-        "TVC_UNIT_INFO_SCREEN_EXIT",
-        "TVC_STORE_ATTRIBUTE_AND_REDRAW",
-        "TVC_GAME_KEYS",
-        "TVC_MULTILOAD",
-        "TVC_CLEAR_SCREEN",
-        "TVC_DRAW_NORMAL",
-        "TVC_DRAW_DOUBLE",
-        "TVC_DRAW_LARGE",
-        "TVC_DRAW_LARGE_GRID",
-        "TVC_DRAW_TILE",
-        "TVC_PLOT_PIXEL",
-    )
-    addresses = {
-        name: TVC_SUPPORT_ADDR + symbols[name] - source_base
-        for name in names
-    }
-    addresses["TVC_SAVELOAD"] = symbols["TVC_SAVELOAD"]
-    addresses["TVC_DRAW_LARGE_LOOKUP_MAPPED"] = symbols[
-        "TVC_DRAW_LARGE_LOOKUP_MAPPED_RUN"
-    ]
-    return addresses
+def write_loader_run_tomls():
+    """Write the support image and hidden code at their run addresses.
 
-
-def write_loader_support_toml():
+    These are debugger conveniences: loadasm puts them where the bootstrap
+    would copy them (see notes.md). The loader's ASSERTs check their bounds.
+    """
     document = parse_rtvc_toml(LOADER_BOOTSTRAP_TOML)
     symbols = document["symbols"]
     segment = document["segments"][0]
-    source_base = symbols["TVC_SUPPORT_IMAGE"]
-    source_end = symbols["TVC_SUPPORT_IMAGE_END"]
-    support_size = source_end - source_base
-    runtime_end = TVC_SUPPORT_ADDR + support_size
-    source_and_destination_overlap = (
-        source_base < runtime_end and TVC_SUPPORT_ADDR < source_end
-    )
-    if source_and_destination_overlap and source_base != TVC_SUPPORT_ADDR:
-        copy_direction = symbols["TVC_SUPPORT_COPY_DIRECTION"] - segment["addr"]
-        instruction = bytes(segment["bytes"][copy_direction:copy_direction + 2])
-        expected = b"\xED\xB0" if TVC_SUPPORT_ADDR < source_base else b"\xED\xB8"
-        mnemonic = "forward LDIR" if expected == b"\xED\xB0" else "backward LDDR"
-        if instruction != expected:
-            raise ValueError(
-                f"overlapping TVC support relocation must use {mnemonic}"
-            )
-    start = symbols["TVC_SUPPORT_IMAGE"] - segment["addr"]
-    end = symbols["TVC_SUPPORT_IMAGE_END"] - segment["addr"]
-    if runtime_end > symbols["TVC_LARGE_NATIVE_LOW_RUN"]:
-        raise ValueError(
-            f"TVC support overlaps native graphics RAM: end {runtime_end:04X}H"
+    image = bytes(segment["bytes"])
+    for output, part, label in (
+        (TVC_SUPPORT_TOML, "TVC_SUPPORT", "support image"),
+        (TVC_HIDDEN_VIDEO_TOML, "TVC_HIDDEN_CODE", "hidden VID0 code"),
+    ):
+        start = symbols[f"{part}_IMAGE"] - segment["addr"]
+        end = symbols[f"{part}_IMAGE_END"] - segment["addr"]
+        write_single_segment(
+            output,
+            f"{label} from src/lasersqd_loader.asm",
+            symbols[f"{part}_RUN"],
+            image[start:end],
         )
-    write_single_segment(
-        TVC_SUPPORT_TOML,
-        "relocated TVC_SUPPORT_IMAGE from src/lasersqd_loader.asm",
-        TVC_SUPPORT_ADDR,
-        bytes(segment["bytes"][start:end]),
-    )
-
-
-def write_hidden_video_toml():
-    document = parse_rtvc_toml(LOADER_BOOTSTRAP_TOML)
-    symbols = document["symbols"]
-    loader = read_tvc_cas(LOADER_CAS)
-    source_start = symbols["TVC_HIDDEN_CODE_IMAGE"]
-    source_end = symbols["TVC_HIDDEN_CODE_IMAGE_END"]
-    offset = source_start - loader.load_address
-    payload = loader.payload[offset : offset + source_end - source_start]
-    write_single_segment(
-        TVC_HIDDEN_VIDEO_TOML,
-        "relocated hidden VID0 drawing code",
-        symbols["TVC_HIDDEN_CODE_RUN"],
-        payload,
-    )
 
 
 def build_intro(build_dir):
@@ -357,7 +210,7 @@ def build(build_dir, out_dir):
     global WORK_DIR, OUT_DIR, DISK
     global LOADER_CAS, FIRST_BLOCK_CAS, SECOND_BLOCK_CAS
     global LOADER_BOOTSTRAP_TOML, TVC_SUPPORT_TOML
-    global TVC_FONT_TOML, TVC_HIDDEN_VIDEO_TOML
+    global TVC_HIDDEN_VIDEO_TOML
 
     WORK_DIR = build_dir
     OUT_DIR = out_dir
@@ -367,7 +220,6 @@ def build(build_dir, out_dir):
     SECOND_BLOCK_CAS = WORK_DIR / "lasersqd_lscode_5e28_tvc.cas"
     LOADER_BOOTSTRAP_TOML = WORK_DIR / "lasersqd_loader_bootstrap.toml"
     TVC_SUPPORT_TOML = WORK_DIR / "lasersqd_tvc_support.toml"
-    TVC_FONT_TOML = WORK_DIR / "lasersqd_tvc_font.toml"
     TVC_HIDDEN_VIDEO_TOML = WORK_DIR / "lasersqd_tvc_hidden_video.toml"
 
     WORK_DIR.mkdir(parents=True, exist_ok=True)
@@ -387,13 +239,8 @@ def build(build_dir, out_dir):
         second_block_size,
         extract_main_font(lscode),
     )
-    write_loader_support_toml()
-    write_hidden_video_toml()
-    build_second_block(
-        second_block_toml,
-        second_block_bin,
-        loader_support_addresses(),
-    )
+    write_loader_run_tomls()
+    build_second_block(second_block_toml, second_block_bin)
     write_tvc_cas(FIRST_BLOCK_CAS, first_block_bin.read_bytes())
     write_tvc_cas(SECOND_BLOCK_CAS, second_block_bin.read_bytes())
     scenario_cas = {}
@@ -426,7 +273,7 @@ def build(build_dir, out_dir):
         graphics_path = WORK_DIR / graphics_name.lower()
         write_tvc_cas(graphics_path, low + high)
         scenario_cas[graphics_name] = graphics_path
-    scenario_cas["EXP.CAS"] = build_expansion_menu(loader_support_addresses())
+    scenario_cas["EXP.CAS"] = build_expansion_menu()
     if second_block_bin.stat().st_size != second_block_size:
         raise ValueError("patched LSCODE size changed")
 

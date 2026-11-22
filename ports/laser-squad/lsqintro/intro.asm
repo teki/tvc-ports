@@ -48,6 +48,8 @@
         ;   IYL      the current mode bits, ORed into every sample
         ;   IYH      ticks left before the next cursor interrupt
 
+        INCLUDE "tvc.inc"            ; SET_CRTC, READ_KEY_ROW (../src)
+
         BASIC_START
 
         TEXT EQU 0BA00H            ; video RAM of line 232, the first text row
@@ -126,14 +128,8 @@ START:
         ; CRTC: display from video address 0; the cursor (the interrupt) is
         ; one raster line high on raster 3 of a character row, at line 239,
         ; column 48 (59 * 64 + 48 = 0EF0H).
-        LD A,10
-        OUT (70H),A
-        LD A,3
-        OUT (71H),A                ; R10 = 3
-        LD A,11
-        OUT (70H),A
-        LD A,3
-        OUT (71H),A                ; R11 = 3
+        SET_CRTC 10,3              ; R10 = 3
+        SET_CRTC 11,3              ; R11 = 3
         LD A,12
         OUT (70H),A
         XOR A
@@ -142,14 +138,8 @@ START:
         OUT (70H),A
         XOR A
         OUT (71H),A                ; R13 = 0
-        LD A,14
-        OUT (70H),A
-        LD A,0EH
-        OUT (71H),A                ; R14 = 0EH
-        LD A,15
-        OUT (70H),A
-        LD A,0F0H
-        OUT (71H),A                ; R15 = 0F0H
+        SET_CRTC 14,0EH            ; R14 = 0EH
+        SET_CRTC 15,0F0H           ; R15 = 0F0H
 
         ; Copy the banner to lines 0-89.
         LD HL,BANNER
@@ -230,11 +220,7 @@ MAIN_WAIT:
 
         ; Space ends the intro: keyboard row 7, bit 5, active low. The top
         ; half of port 03H keeps the firmware's value from its mirror.
-        LD A,(0B11H)
-        AND 0F0H
-        OR 07H
-        OUT (03H),A
-        IN A,(58H)
+        READ_KEY_ROW 07H
         BIT 5,A
         JP Z,EXIT
 
@@ -360,14 +346,8 @@ EXIT:
         LD A,(0B13H)
         OUT (06H),A                ; BASIC's mode, DAC silent
         OUT (07H),A                ; drop a pending request
-        LD A,14
-        OUT (70H),A
-        LD A,(SAVED_CURSOR+1)
-        OUT (71H),A
-        LD A,15
-        OUT (70H),A
-        LD A,(SAVED_CURSOR)
-        OUT (71H),A                ; the firmware's cursor interrupt again
+        SET_CRTC 14,(SAVED_CURSOR+1)
+        SET_CRTC 15,(SAVED_CURSOR) ; the firmware's cursor interrupt again
         ; The firmware keeps no copy of the palette: BASIC's boot colors.
         XOR A
         OUT (60H),A                ; black
@@ -390,11 +370,7 @@ EXIT:
         LD (003AH),A               ; the firmware's IM 1 entry
         ; Wait for Space to be released, so BASIC does not read it.
 EXIT_RELEASE:
-        LD A,(0B11H)
-        AND 0F0H
-        OR 07H
-        OUT (03H),A
-        IN A,(58H)
+        READ_KEY_ROW 07H
         BIT 5,A
         JR Z,EXIT_RELEASE
         LD A,(0B11H)
@@ -443,9 +419,9 @@ FEED_P:                            ; the next FEEDTAB entry
         DW 0
 
         ; FEED reloads by frame, built from MESSAGE and the ROM font by
-        ; build.py.
+        ; build.py into build/feed.bin.
 FEEDTAB:
-        ; {{FEED}}
+        INCBIN "feed.bin"
 FEEDTAB_END:
 
         ; ------------------------------------------------------------------
@@ -521,14 +497,8 @@ CUR4:
         LD IYH,69                  ; ticks to line 231
         LD A,(CUR2_LO)
         LD (NEXT_CUR),A
-        LD A,14
-        OUT (70H),A
-        LD A,0EH
-        OUT (71H),A
-        LD A,15
-        OUT (70H),A
-        LD A,70H
-        OUT (71H),A                ; cursor: line 231, column 48 (0E70H)
+        SET_CRTC 14,0EH
+        SET_CRTC 15,70H            ; cursor: line 231, column 48 (0E70H)
         JR CUR_END
 
         ; Cursor interrupt at the end of line 239, the last paper line:
@@ -549,14 +519,8 @@ CUR16:
         LD IYH,82                  ; ticks to line 91
         LD A,CUR4-ISR_PAGE
         LD (NEXT_CUR),A
-        LD A,14
-        OUT (70H),A
-        LD A,05H
-        OUT (71H),A
-        LD A,15
-        OUT (70H),A
-        LD A,0B0H
-        OUT (71H),A                ; cursor: line 91, column 48 (05B0H)
+        SET_CRTC 14,05H
+        SET_CRTC 15,0B0H           ; cursor: line 91, column 48 (05B0H)
         LD A,(FRAMES)
         INC A
         LD (FRAMES),A              ; the main loop's signal
@@ -589,25 +553,20 @@ CUR2:
         LD IYH,3                   ; ticks to line 239
         LD A,CUR16-ISR_PAGE
         LD (NEXT_CUR),A
-        LD A,14
-        OUT (70H),A
-        LD A,0EH
-        OUT (71H),A
-        LD A,15
-        OUT (70H),A
-        LD A,0F0H
-        OUT (71H),A                ; cursor: line 239, column 48 (0EF0H)
+        SET_CRTC 14,0EH
+        SET_CRTC 15,0F0H           ; cursor: line 239, column 48 (0EF0H)
         JR CUR_END
 
-CUR2_LO:                           ; CUR2's low byte, for CUR4 (the assembler
-        DB CUR2-ISR_PAGE           ; takes no forward references in a byte)
+CUR2_LO:                           ; CUR2's low byte, for CUR4. (rtvc-asm now
+        DB CUR2-ISR_PAGE           ; takes LD A,CUR2-ISR_PAGE, 6 T quicker; this
+                                   ; form keeps the measured handler timing.)
 
 
         ASSERT $ <= ISR_PAGE+256, "the handlers must share one page"
         DS ISR_PAGE+256-$
 
 NOTES:                             ; the tune's phase steps, from build.py; offset 0 is a rest
-        ; {{NOTES}}
+        INCBIN "notes.bin"
         ASSERT $ <= 6180H, "NOTES overlaps FEED"
         DS 6180H-$
 FEED:                              ; per-row bits waiting to enter the text, row 7 first
@@ -615,14 +574,14 @@ FEED:                              ; per-row bits waiting to enter the text, row
         ASSERT $ <= 6200H, "FEED overlaps STARS"
         DS 6200H-$
 STARS:                             ; 32 star addresses in video RAM, from build.py
-        ; {{STARS}}
+        INCBIN "stars.bin"
         ASSERT $ <= 6300H, "STARS overlaps TUNE"
         DS 6300H-$
 TUNE:                              ; 128 steps of melody and bass, from build.py
-        ; {{TUNE}}
+        INCBIN "tune.bin"
         ASSERT $ = 6400H, "TUNE must fill its page"
-BANNER:                            ; banner.tvc: 90 lines of 16-color pixels
-        ; {{BANNER}}
+BANNER:                            ; 90 lines of 16-color pixels, from banner.py
+        INCBIN "banner.tvc"
         ASSERT $ <= 7E00H, "intro collides with the stack at 7E00H"
         ASSERT NOTES = 6100H, "NOTES_HI names NOTES' page"
         ASSERT TUNE = 6300H, "TUNE_HI names TUNE's page"

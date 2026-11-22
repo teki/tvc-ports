@@ -326,34 +326,35 @@ def verify():
         symbols = parse_rtvc_toml(
             build_dir / "lasersqd_loader_bootstrap.toml"
         )["symbols"]
-        palette_offset = symbols["TVC_PALETTES"] - loader.load_address
-        actual_palettes = loader.payload[
-            palette_offset:palette_offset + len(EXPECTED_PALETTES)
-        ]
-        if actual_palettes != EXPECTED_PALETTES:
-            raise ValueError("LOADER.CAS has unexpected TVC palette profiles")
-        maps_offset = symbols["TVC_INK_PALETTE_MAPS"] - loader.load_address
-        actual_maps = loader.payload[
-            maps_offset:maps_offset + len(EXPECTED_INK_PALETTE_MAPS)
-        ]
-        if actual_maps != EXPECTED_INK_PALETTE_MAPS:
-            raise ValueError("LOADER.CAS has unexpected Spectrum ink maps")
-        support_base = symbols["TVC_SUPPORT_IMAGE"]
-        lscode_cas = read_tvc_cas(build_dir / "lasersqd_lscode_5e28_tvc.cas")
 
-        def runtime_support(name):
-            return laser_build.TVC_SUPPORT_ADDR + symbols[name] - support_base
+        def loader_bytes(addr, length):
+            """LOADER.CAS bytes that run at addr, inside a PHASE block or not."""
+            for part in ("TVC_SUPPORT", "TVC_HIDDEN_CODE"):
+                run = symbols[f"{part}_RUN"]
+                if run <= addr < symbols[f"{part}_RUN_END"]:
+                    addr += symbols[f"{part}_IMAGE"] - run
+                    break
+            offset = addr - loader.load_address
+            return loader.payload[offset:offset + length]
+
+        if loader_bytes(symbols["TVC_PALETTES"], len(EXPECTED_PALETTES)) != EXPECTED_PALETTES:
+            raise ValueError("LOADER.CAS has unexpected TVC palette profiles")
+        if loader_bytes(
+            symbols["TVC_INK_PALETTE_MAPS"], len(EXPECTED_INK_PALETTE_MAPS)
+        ) != EXPECTED_INK_PALETTE_MAPS:
+            raise ValueError("LOADER.CAS has unexpected Spectrum ink maps")
+        lscode_cas = read_tvc_cas(build_dir / "lasersqd_lscode_5e28_tvc.cas")
 
         def lscode_call(addr):
             offset = addr - 0x5E28
             return bytes(lscode_cas.payload[offset:offset + 3])
 
         def expected_call(name):
-            target = runtime_support(name)
+            target = symbols[name]
             return bytes((0xCD, target & 0xFF, target >> 8))
 
         def expected_jump(name):
-            target = runtime_support(name)
+            target = symbols[name]
             return bytes((0xC3, target & 0xFF, target >> 8))
 
         if lscode_call(0x875A) != expected_call("TVC_UNIT_INFO_SCREEN_CLEAR"):
@@ -362,9 +363,7 @@ def verify():
             raise ValueError("LS2.CAS unit-information exit is not hooked")
         if lscode_call(0xB1F7) != expected_call("TVC_MOVEMENT_SCREEN_CLEAR"):
             raise ValueError("LS2.CAS hidden-movement entry is not hooked")
-        if runtime_support("TVC_UNIT_INFO_SCREEN_EXIT") != runtime_support(
-            "TVC_FIRE_SCREEN_EXIT"
-        ):
+        if symbols["TVC_UNIT_INFO_SCREEN_EXIT"] != symbols["TVC_FIRE_SCREEN_EXIT"]:
             raise ValueError("unit-information and firing exits must share restoration")
         game_keys = expected_jump("TVC_GAME_KEYS")
         for addr in (0xB0E8, 0xB0FD, 0xB117, 0xB136):
@@ -392,17 +391,14 @@ def verify():
         save_entry = symbols["TVC_SAVELOAD"]
         if lscode_call(0xB15C) != bytes((0xC3, save_entry & 0xFF, save_entry >> 8)):
             raise ValueError("LS2.CAS save/load entry is not hooked")
-        multiload_offset = symbols["TVC_MULTILOAD"] - loader.load_address
-        if loader.payload[multiload_offset:multiload_offset + 2] != b"\xfe\x68":
+        if loader_bytes(symbols["TVC_MULTILOAD"], 2) != b"\xfe\x68":
             raise ValueError("TVC_MULTILOAD does not offer the expansion menu for 68H")
-        multiload_offset = symbols["TVC_MULTILOAD_ID"] - loader.load_address
-        scenario_id = runtime_support("TVC_SCENARIO_ID")
-        if loader.payload[multiload_offset:multiload_offset + 3] != bytes(
+        scenario_id = symbols["TVC_SCENARIO_ID"]
+        if loader_bytes(symbols["TVC_MULTILOAD_ID"], 3) != bytes(
             (0x32, scenario_id & 0xFF, scenario_id >> 8)
         ):
             raise ValueError("TVC_MULTILOAD does not record the block ID in A")
-        expansion_name = symbols["TVC_EXPANSION_NAME"] - loader.load_address
-        if loader.payload[expansion_name:expansion_name + 4] != b"\x03EXP":
+        if loader_bytes(symbols["TVC_EXPANSION_NAME"], 4) != b"\x03EXP":
             raise ValueError("LOADER.CAS expansion menu is not EXP.CAS")
 
         menu = read_tvc_cas(build_dir / "exp.cas")
@@ -418,42 +414,31 @@ def verify():
             menu.payload[len(menu_code):]
         ):
             raise ValueError("EXP.CAS does not match its assembled menu")
-        key_scan = runtime_support("TVC_KEY_SCAN")
+        key_scan = symbols["TVC_KEY_SCAN"]
         if bytes((0xCD, key_scan & 0xFF, key_scan >> 8)) not in menu_code:
             raise ValueError("EXP.CAS does not call TVC_KEY_SCAN")
         if bytes.fromhex("241c140c04030b131b23") not in menu_code:
             raise ValueError("EXP.CAS key table is not 1-9 and 0")
-        if symbols["TVC_NATIVE_FONT_END"] > laser_build.TVC_SUPPORT_ADDR:
-            raise ValueError("native font overlaps resident support")
-        save_header = symbols["TVC_SAVE_HEADER"] - loader.load_address
-        if loader.payload[save_header:save_header + 16] != (
+        if loader_bytes(symbols["TVC_SAVE_HEADER"], 16) != (
             b"\x00\x00\xdf\x49" + bytes(12)
         ):
             raise ValueError("LOADER.CAS save header is not a 49DFH data file")
-        save_name = symbols["TVC_SAVE_NAME"] - loader.load_address
-        if loader.payload[save_name:save_name + 5] != b"\x04SAVE":
+        if loader_bytes(symbols["TVC_SAVE_NAME"], 5) != b"\x04SAVE":
             raise ValueError("LOADER.CAS save slot is not SAVE.CAS")
-        font_offset = symbols["TVC_NATIVE_FONT"] - loader.load_address
-        actual_font = loader.payload[font_offset:font_offset + FONT_NATIVE_SIZE]
-        if actual_font != expected_font:
+        if loader_bytes(symbols["TVC_NATIVE_FONT"], FONT_NATIVE_SIZE) != expected_font:
             raise ValueError("LOADER.CAS does not contain the converted main font")
 
-        hidden_start = symbols["TVC_HIDDEN_CODE_IMAGE"]
-        hidden_end = symbols["TVC_HIDDEN_CODE_IMAGE_END"]
-        hidden_offset = hidden_start - loader.load_address
-        expected_hidden = loader.payload[
-            hidden_offset:hidden_offset + hidden_end - hidden_start
-        ]
-        hidden_document = parse_rtvc_toml(
-            build_dir / "lasersqd_tvc_hidden_video.toml"
-        )
-        hidden_segment = hidden_document["segments"][0]
-        if hidden_segment["addr"] != symbols["TVC_HIDDEN_CODE_RUN"]:
-            raise ValueError("hidden VID0 payload has an unexpected runtime address")
-        if bytes(hidden_segment["bytes"]) != expected_hidden:
-            raise ValueError("hidden VID0 payload does not match LOADER.CAS")
-        if hidden_document["next_addr"] > 0xC000:
-            raise ValueError("hidden VID0 payload exceeds its mapped page")
+        # The debugger copies of the PHASE blocks match the CAS bytes.
+        for name, part in (
+            ("lasersqd_tvc_support.toml", "TVC_SUPPORT"),
+            ("lasersqd_tvc_hidden_video.toml", "TVC_HIDDEN_CODE"),
+        ):
+            segment = parse_rtvc_toml(build_dir / name)["segments"][0]
+            run, run_end = symbols[f"{part}_RUN"], symbols[f"{part}_RUN_END"]
+            if segment["addr"] != run:
+                raise ValueError(f"{name} has an unexpected run address")
+            if bytes(segment["bytes"]) != loader_bytes(run, run_end - run):
+                raise ValueError(f"{name} does not match LOADER.CAS")
 
         scenarios = scenario_sources()
         expected_ids = {0x64, 0x65, 0x66, *range(0x68, 0x72)}

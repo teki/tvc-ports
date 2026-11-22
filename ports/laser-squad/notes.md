@@ -98,9 +98,6 @@ The loader follows the same shape as
 - after that returns, it opens `LS2.CAS`, block-reads its payload to `5E28H`,
   and calls `5E28H`.
 
-[lasersqd_tvc_loader.bas](src/lasersqd_tvc_loader.bas) remains only the old ASCII
-planning note; it is not placed on the disk image.
-
 ```basic
 10 CALL USR(6704)
 ```
@@ -154,9 +151,20 @@ the disk driver exposes the internal 16-byte application header first.
 The checked-in loader source begins with `BASIC_START` and is passed directly
 to `rtvc-asm --format cas`. The assembler owns the tokenized `10 CALL
 USR(6704)` line, padding to `1A30H`, autorun metadata, and outer CAS container.
-The Python build only passes the two assembled payload lengths with `-d
-FIRST_BLOCK_SIZE=...` and `-d SECOND_BLOCK_SIZE=...`; missing `%NAME%`
-definitions fail before assembly.
+The Python build passes the two assembled payload lengths with `-d
+FIRST_BLOCK_SIZE=...` and `-d SECOND_BLOCK_SIZE=...` (missing `%NAME%`
+definitions fail before assembly) and writes the converted font to
+`build/lasersqd_tvc_font.bin`, which the loader `INCBIN`s through `-I build`.
+
+The loader assembles its support image with `PHASE 21BCH` and its hidden
+code with `PHASE 0BC00H`, so every label in the TOML symbols is the address
+the code runs at; only the `*_IMAGE` and `*_IMAGE_END` labels give the load
+addresses that the bootstrap copies from. `ASSERT`s in the source check the
+copy direction, the 2880H and 1 KiB limits, and the font size, which the
+build script used to check. The LSCODE patches and `EXP.CAS` `IMPORT`
+`build/lasersqd_loader_bootstrap.toml` for those addresses instead of taking
+them as `-d` definitions. Port sources share the hardware macros in
+[tvc.inc](src/tvc.inc), which expand to the instructions they name.
 
 The two-stage path is verified end to end through the real BASIC `CALL
 USR(6704)` entry. With breakpoints on both original entry addresses, the
@@ -269,15 +277,15 @@ direct-pixel paths therefore update VID0 without a Spectrum bitmap shadow.
 
 For rapid testing, bypass BASIC and the initial disk input: start from the boot
 snapshot with `dist/lasersqd_tvc.dsk` mounted and load
-`build/lasersqd_loader_bootstrap.toml`,
+`build/lasersqd_loader_bootstrap.toml` (which includes the font),
 `build/lasersqd_ls_7530_tvc.toml`, `build/lasersqd_lscode_5e28_tvc.toml`,
-`build/lasersqd_tvc_font.toml`, and `build/lasersqd_tvc_support.toml` with the
-debugger. After a scenario load, also inject the matching generated `Gxx.CAS`
+`build/lasersqd_tvc_support.toml`, and `build/lasersqd_tvc_hidden_video.toml`
+with the debugger. After a scenario load, also inject the matching generated `Gxx.CAS`
 payload at `2880H` (`1640H` bytes) and `4000H` (`1800H` bytes), then set
-`PC=5E28H` and continue. The bootstrap TOML supplies the shared `LOAD_BLOCK` implementation
-at `1A64H`, which runtime scenario loads also call. The support TOML is the
-same relocated byte image embedded in `LOADER.CAS`; both files are generated
-solely as ignored test intermediates.
+`PC=5E28H` and continue. The bootstrap TOML supplies the resident loader
+prefix, including `LOAD_NATIVE_GRAPHICS` and `TVC_SAVELOAD`, which the game
+calls at run time. The support and hidden-code TOMLs hold the same bytes as
+`LOADER.CAS`, at their run addresses; all are ignored test intermediates.
 
 This rapid path reached the replacement clear and normal-glyph entries under
 debugger breakpoints. A captured framebuffer also showed the two original

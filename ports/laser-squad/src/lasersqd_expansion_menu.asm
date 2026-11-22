@@ -9,7 +9,10 @@
 ;
 ; Output A = scenario block ID 68H-71H for keys 1-9 and 0, or 00H for X,
 ; which TVC_MULTILOAD reports as a failed load so B1C3H shows its menu again.
-; The build supplies %TVC_KEY_SCAN% using rtvc-asm -d.
+; TVC_KEY_SCAN comes from the loader's assembled TOML (build/, passed with -I).
+
+        INCLUDE "tvc.inc"
+        IMPORT "lasersqd_loader_bootstrap.toml"
 
         ORG 0B621H
 
@@ -28,17 +31,13 @@ EXPANSION_MENU:
         CALL 6A6DH              ; wait until the menu key is released
 
 EXPANSION_KEY:
-        CALL %TVC_KEY_SCAN%
+        CALL TVC_KEY_SCAN
         LD A,E
         LD HL,EXPANSION_KEYS
         LD BC,000AH
         CPIR
         JR Z,EXPANSION_DIGIT
-        LD A,(0B11H)            ; TVC keyboard row 6: X at column 2
-        AND 0F0H
-        OR 06H
-        OUT (03H),A
-        IN A,(58H)
+        READ_KEY_ROW 06H        ; TVC keyboard row 6: X at column 2
         BIT 2,A
         JR NZ,EXPANSION_KEY
         XOR A
@@ -84,3 +83,4 @@ EXPANSION_TEXT:
         DB 0FCH
         DB 7CH
 EXPANSION_MENU_END:
+        ASSERT EXPANSION_MENU_END <= 0C000H, "menu exceeds the B621H-BFFFH read that loads it"

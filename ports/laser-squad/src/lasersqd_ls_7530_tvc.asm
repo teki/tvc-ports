@@ -1,8 +1,16 @@
-; Hardware-specific overlays for the original Laser Squad LS block.
+; Hardware-specific overlays for the original Laser Squad LS block (LS1.CAS).
 ;
-; The build starts with the pristine 7530H-7BADH Spectrum block, then applies
-; these patches and appends the TVC routines at 7BAEH. The original title
-; interpreter, script, font, tables, and self-modifying state remain in place.
+; The build starts with the pristine 7530H-7BADH Spectrum block
+; (lasersqd_ls_7530.asm), then applies these patches and appends the TVC
+; routines at 7BAEH. The original title interpreter, script, font, tables,
+; and self-modifying state remain in place. The converted CPC loading
+; screen follows at TVC_LOADING_SCREEN.
+;
+; The title draws into the original Spectrum bitmap and attribute shadows
+; at 4000H-5AFFH, as on the Spectrum, and TVC_REDRAW_CELL converts each
+; changed cell to GRAPHICS 4 in VID0, which stays mapped in page 2.
+
+        INCLUDE "tvc.inc"
 
         ORG 7530H
         JP TVC_LS_ENTRY
@@ -21,13 +29,16 @@
 
         ORG 7BAEH
 
+; Title scratch bytes in U0, free while LS1 runs.
+TVC_TITLE_INK EQU 3100H         ; palette index of the cell being redrawn
+TVC_TITLE_SHADOW EQU 3102H      ; its first bitmap raster in the shadow
+TVC_TITLE_ROW EQU 3104H         ; its character row
+TVC_TITLE_COLUMN EQU 3105H      ; its byte column
+TVC_TITLE_PIXELS EQU 3106H      ; the bitmap byte TVC_PACK_ROW is packing
+
 TVC_LS_ENTRY:
         DI
-        LD A,(0003H)
-        LD (TVC_OLD_MAPPER),A
-        AND 0DFH               ; map selected video RAM into page 2
-        LD (0003H),A
-        OUT (02H),A
+        MAP_VID0_SAVING TVC_OLD_MAPPER
         CALL TVC_CLEAR_SCREEN
         LD A,(0B12H)
         AND 0EFH               ; stop the oscillator gating port 06H amplitude
@@ -39,9 +50,7 @@ TVC_LS_ENTRY:
         ; script (7623H), which stays in the block but is no longer called.
         CALL TVC_SHOW_LOADING_SCREEN
         CALL TVC_LOADING_DELAY ; requested loading presentation
-        LD A,(TVC_OLD_MAPPER)
-        LD (0003H),A
-        OUT (02H),A
+        RESTORE_PAGING TVC_OLD_MAPPER
         EI
         RET
 
@@ -51,7 +60,7 @@ TVC_LS_ENTRY:
 ; while page 2 alternates between U2 and VID0. VID0 3C00H-3FFFH holds the
 ; loader's hidden code and is not touched. The loader restores R1, R2, and
 ; GRAPHICS 4 after LSCODE has loaded, so the picture stays during that load.
-TVC_LOADING_SCREEN EQU 7F00H   ; LOADING_SCREEN_ADDR in build.py
+TVC_LOADING_SCREEN EQU 7F00H   ; build.py appends the picture here
 TVC_LOADING_SCREEN_BUFFER EQU 5B00H ; cleared again by the 5E28H entry
 TVC_SHOW_LOADING_SCREEN:
         XOR A
@@ -79,19 +88,9 @@ TVC_SHOW_LOADING_SCREEN_CHUNK:
         POP HL
         POP BC
         DJNZ TVC_SHOW_LOADING_SCREEN_CHUNK
-        LD A,01H
-        OUT (70H),A
-        LD A,50H
-        OUT (71H),A            ; R1: 80 displayed bytes
-        LD A,02H
-        OUT (70H),A
-        LD A,53H
-        OUT (71H),A            ; R2: sync after a 3-character front porch
-        LD A,(0B13H)
-        AND 0FCH
-        OR 02H
-        LD (0B13H),A
-        OUT (06H),A            ; 16-colour mode, preserve sound/control bits
+        SET_CRTC 01H,50H        ; R1: 80 displayed bytes
+        SET_CRTC 02H,53H        ; R2: sync after a 3-character front porch
+        SET_VIDEO_MODE 02H      ; 16-colour mode, preserve sound/control bits
         RET
 
 ; Hold the completed loading screen for approximately two seconds. Each pass
@@ -136,11 +135,7 @@ TVC_CLEAR_SCREEN:
         LD (HL),C
         LD BC,17FFH
         LDDR                    ; preserve the original Spectrum shadow clear
-        LD A,(0B13H)
-        AND 0FCH
-        OR 01H
-        LD (0B13H),A
-        OUT (06H),A            ; GRAPHICS 4, preserve sound/control bits
+        SET_VIDEO_MODE 01H      ; GRAPHICS 4, preserve sound/control bits
         XOR A
         OUT (0CH),A            ; page 2 and display both select VID0
         LD HL,8000H
@@ -167,15 +162,10 @@ TVC_DRAW_NORMAL:
         PUSH BC
         LD C,A
         LD B,00H
-        LD HL,77ADH
+        LD HL,77ADH             ; the original 8-byte font
+        REPT 8
         ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
+        ENDR
         EX DE,HL               ; DE = original font rows
         PUSH DE
         LD HL,(763AH)
@@ -208,15 +198,10 @@ TVC_DRAW_LARGE:
         PUSH AF
         LD C,A
         LD B,00H
-        LD HL,77ADH
+        LD HL,77ADH             ; the original 8-byte font
+        REPT 8
         ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
-        ADD HL,BC
+        ENDR
         EX DE,HL
         PUSH DE
         LD HL,(763AH)
@@ -317,21 +302,21 @@ TVC_BITMAP_TO_ATTRIBUTE:
 ; Input A = row, C = column. Render one cell from the canonical Spectrum
 ; bitmap and attribute shadows while VID0 remains mapped in page 2.
 TVC_REDRAW_CELL:
-        LD (3104H),A
+        LD (TVC_TITLE_ROW),A
         LD A,C
-        LD (3105H),A
-        LD A,(3104H)
+        LD (TVC_TITLE_COLUMN),A
+        LD A,(TVC_TITLE_ROW)
         CALL TVC_SHADOW_DEST
-        LD (3102H),HL
+        LD (TVC_TITLE_SHADOW),HL
         PUSH HL
         CALL TVC_BITMAP_TO_ATTRIBUTE
         LD A,(HL)
         CALL TVC_SELECT_INK
         POP HL
-        LD A,(3105H)
+        LD A,(TVC_TITLE_COLUMN)
         ADD A,A
         LD E,A
-        LD A,(3104H)
+        LD A,(TVC_TITLE_ROW)
         ADD A,A
         ADD A,80H
         LD D,A
@@ -379,17 +364,17 @@ TVC_INK_RED:
 TVC_INK_WHITE:
         LD A,03H
 TVC_INK_DONE:
-        LD (3100H),A
+        LD (TVC_TITLE_INK),A
         RET
 
 ; Pack eight Spectrum bits into two GRAPHICS 4 bytes using the selected title
 ; palette index. Input A, output BC.
 TVC_PACK_ROW:
-        LD (3106H),A
+        LD (TVC_TITLE_PIXELS),A
         AND F0H
         CALL TVC_ENCODE_NIBBLE
         LD B,A
-        LD A,(3106H)
+        LD A,(TVC_TITLE_PIXELS)
         AND 0FH
         RLCA
         RLCA
@@ -401,7 +386,7 @@ TVC_PACK_ROW:
 
 TVC_ENCODE_NIBBLE:
         LD C,A
-        LD A,(3100H)
+        LD A,(TVC_TITLE_INK)
         OR A
         JR Z,TVC_ENCODE_BLACK
         DEC A
@@ -448,3 +433,5 @@ TVC_KEY_ROW_LOOP:
 
 TVC_OLD_MAPPER:
         DB 00H
+
+        ASSERT $ <= TVC_LOADING_SCREEN, "title code overlaps the loading screen"

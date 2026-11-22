@@ -1,33 +1,65 @@
-; Laser Squad TVC disk loader.
+; Laser Squad TVC disk loader (LOADER.CAS).
 ;
-; Preserve the original Spectrum BASIC loading sequence in machine code:
+; Replays the original Spectrum BASIC loader in machine code:
 ;   LOAD LS at 7530H, call 7530H,
 ;   LOAD LSCODE at 5E28H, call 5E28H.
+; TVC BASIC cannot load a named file to an explicit address, so LOAD_BLOCK
+; makes both loads through the VT-DOS device API.
 ;
-; TVC BASIC cannot load a named block to an explicit address, so LOAD_BLOCK
-; performs the two targeted loads through the low-level VT-DOS device API.
-; The build supplies the converted payload sizes using rtvc-asm -d:
-;   %FIRST_BLOCK_SIZE%
-;   %SECOND_BLOCK_SIZE%
+; The file has three parts, each assembled for the address it runs at:
+;
+;   1A30H  the loader prefix: this bootstrap, LOAD_BLOCK, save/load and the
+;          native-graphics loader. It stays resident; the game calls
+;          TVC_SAVELOAD here, and the support image calls into it.
+;   ...    TVC_NATIVE_FONT, the converted game font (build/lasersqd_tvc_font.bin).
+;   21BCH  the support image (PHASE TVC_SUPPORT_RUN): the TVC replacements
+;          for the game's hardware routines, copied down from the CAS
+;          after LSCODE has loaded. LSCODE patches call these addresses.
+;   BC00H  the hidden code (PHASE TVC_HIDDEN_CODE_RUN): the raw-glyph
+;          converter, copied into VID0 3C00H-3FFFH, the part of video RAM
+;          the 192-line screen does not show.
+;
+; The build supplies the converted block sizes with rtvc-asm -d:
+;   %FIRST_BLOCK_SIZE%   LS1.CAS, the patched LS block and the CPC picture
+;   %SECOND_BLOCK_SIZE%  LS2.CAS, the patched LSCODE block
+; and the font with -I build/. lasersqd_lscode_5e28_tvc.asm and
+; lasersqd_expansion_menu.asm IMPORT this module's symbols.
+;
+; Memory names: U0-U3 are the four 16 KiB RAM pages, VID0 the video RAM
+; that replaces U2 in page 2 (8000H-BFFFH) when paging bit 5 is clear.
+; The game runs with paging B0H: U0, U1, U2, U3.
+
+        INCLUDE "tvc.inc"
+
+TVC_SUPPORT_RUN EQU 21BCH
+TVC_LARGE_NATIVE_LOW_RUN EQU 2880H
+TVC_LARGE_NATIVE_LOW_SIZE EQU 1640H ; 89 glyphs * 64 bytes
+TVC_LARGE_NATIVE_SCRATCH_RUN EQU 3EC0H ; one converted raw-glyph fallback
+TVC_LARGE_NATIVE_HIGH_RUN EQU 4000H
+TVC_LARGE_NATIVE_HIGH_SIZE EQU 1800H ; 82 tiles + three lookup pages
+TVC_MAP_COLUMN_PAGE EQU 55H        ; Gxx pages, see cpc_graphics.py
+TVC_TEMP_COLUMN_PAGE EQU 56H
+TVC_GLYPH_MAP_PAGE EQU 57H
+TVC_GXX_PALETTE EQU 5480H
+TVC_CONVERT_TABLE_RUN EQU 0B000H ; hidden VID0 nibble table, see TVC_SET_LARGE_CONVERT_COLOR
+TVC_CONVERT_TABLE_PAGE EQU 0B0H
+TVC_HIDDEN_CODE_RUN EQU 0BC00H
 
         BASIC_START
 
         DI
-        ; Switch to the 192-line paper before the first title clear, then
-        ; install the hidden copy engine before VT-DOS can reuse its
-        ; temporary U0 source area.
-        LD A,06H
-        OUT (70H),A
-        LD A,30H
-        OUT (71H),A
+        ; Switch to the 192-line paper (R6: 48 character rows) before the
+        ; first title clear, then install the hidden code before VT-DOS can
+        ; reuse its temporary U0 source area.
+        SET_CRTC 06H,30H
         LD A,(0003H)
         PUSH AF
-        AND 0DFH
+        AND 0DFH                ; map VID0 into page 2
         LD (0003H),A
         OUT (02H),A
         LD HL,TVC_HIDDEN_CODE_IMAGE
         LD DE,TVC_HIDDEN_CODE_RUN
-        LD BC,TVC_HIDDEN_CODE_IMAGE_END-TVC_HIDDEN_CODE_IMAGE
+        LD BC,TVC_HIDDEN_CODE_SIZE
         LDIR
         POP AF
         LD (0003H),A
@@ -48,20 +80,18 @@
         CALL LOAD_BLOCK
         JR NZ,LOADER_DONE
 
-        ; The support image is resident immediately after the native font.
-        ; Copy backward so a source that starts below 21BCH cannot be
-        ; overwritten by the destination before it is read.
+        ; The support image starts just below 21BCH, after the native font,
+        ; and overlaps its run address, so copy it backward from the end.
         LD HL,TVC_SUPPORT_IMAGE_END
         DEC HL
         LD DE,TVC_SUPPORT_RUN
-        LD BC,TVC_SUPPORT_IMAGE_END-TVC_SUPPORT_IMAGE
+        LD BC,TVC_SUPPORT_SIZE
         EX DE,HL
         ADD HL,BC
         DEC HL
         EX DE,HL
-TVC_SUPPORT_COPY_DIRECTION:
         LDDR
-        CALL TVC_END_LOADING_SCREEN_RUN
+        CALL TVC_END_LOADING_SCREEN
         CALL 5E28H
 
 LOADER_DONE:
@@ -85,24 +115,18 @@ LOAD_BLOCK:
 
         LD BC,0010H
         LD DE,19DFH             ; consume the TVC application header
-        LD A,(1705H)
-        OR 82H                  ; D2H: block input
-        CALL 001BH
+        DOS_CALL 82H,001BH      ; D2H: block input
         OR A
         JR NZ,LOAD_BLOCK_CLOSE
 
         LD BC,(BLOCK_SIZE)
         LD DE,(BLOCK_TARGET)
-        LD A,(1705H)
-        OR 82H                  ; D2H: block input
-        CALL 001BH
+        DOS_CALL 82H,001BH
 
 LOAD_BLOCK_CLOSE:
         PUSH AF                 ; preserve read status across close
-        LD A,(1705H)
-        OR 04H                  ; D4H: close
-        CALL 001BH
-        DI                      ; title runs before the relocated DOS epilogue exists
+        DOS_CALL 04H,001BH      ; D4H: close
+        DI                      ; LS1 runs before TVC_END_DOS is resident
         POP AF
         OR A
         RET
@@ -117,51 +141,44 @@ BLOCK_SIZE:
 BLOCK_TARGET:
         DW 0000H
 
-; Open one derived native-graphics file and read its two contiguous glyph
+; Open one Gxx native-graphics file and read its two contiguous glyph
 ; groups into the safe U0 and U1 regions on either side of the game stack.
 ; Input DE is a length-prefixed filename. Output A follows LOAD_BLOCK.
 LOAD_NATIVE_GRAPHICS:
         LD A,0D0H
         LD (1705H),A
         OR 03H
-        CALL TVC_END_DOS_RUN
+        CALL TVC_END_DOS
         OR A
         RET NZ
 
         LD BC,0010H
         LD DE,19DFH
-        LD A,(1705H)
-        OR 82H
-        CALL TVC_END_DOS_RUN
+        DOS_CALL 82H,TVC_END_DOS
         OR A
         JR NZ,LOAD_NATIVE_GRAPHICS_CLOSE
 
         LD BC,TVC_LARGE_NATIVE_LOW_SIZE
         LD DE,TVC_LARGE_NATIVE_LOW_RUN
-        LD A,(1705H)
-        OR 82H
-        CALL TVC_END_DOS_RUN
+        DOS_CALL 82H,TVC_END_DOS
         OR A
         JR NZ,LOAD_NATIVE_GRAPHICS_CLOSE
 
         LD BC,TVC_LARGE_NATIVE_HIGH_SIZE
         LD DE,TVC_LARGE_NATIVE_HIGH_RUN
-        LD A,(1705H)
-        OR 82H
-        CALL TVC_END_DOS_RUN
+        DOS_CALL 82H,TVC_END_DOS
 
 LOAD_NATIVE_GRAPHICS_CLOSE:
         PUSH AF
-        LD A,(1705H)
-        OR 04H
-        CALL TVC_END_DOS_RUN
+        DOS_CALL 04H,TVC_END_DOS
         POP AF
         OR A
         RET
 
-; B15CH's original interface: A=0 save, A=1 load, A=2 verify;
-; B is the tape block ID (67H is the saved game). Keep the original status
-; byte at B15BH, which B1C3H checks after a load.
+; Replacement for the tape routine at B15CH, same interface: A=0 save,
+; A=1 load, A=2 verify; B is the tape block ID (67H is the saved game).
+; Keep the original status byte at B15BH, which B1C3H checks after a load:
+; 00H success, 01H failure.
 TVC_SAVELOAD:
         LD (0B1C2H),A
         LD C,A
@@ -174,25 +191,27 @@ TVC_SAVELOAD:
         RET NZ                  ; original verify mode remains unsupported
         LD A,B                  ; scenario IDs stay in A for TVC_MULTILOAD
         CP 67H
-        JP NZ,TVC_SUPPORT_RUN+TVC_MULTILOAD-TVC_SUPPORT_IMAGE
+        JP NZ,TVC_MULTILOAD
 
 TVC_LOAD_SAVED:
         LD DE,TVC_SAVE_NAME
-        CALL TVC_LOAD_GAME_PAYLOAD_RUN
+        CALL TVC_LOAD_GAME_PAYLOAD
         OR A
         RET NZ
         ; SAVE.CAS carries the original Spectrum bytes. Its header records the
         ; scenario ID, which selects the matching Gxx tile file. A save without
         ; an ID keeps the resident tiles.
         LD A,(19DFH+0EH)
-        CALL TVC_LOAD_SCENARIO_GRAPHICS_RUN
+        CALL TVC_LOAD_SCENARIO_GRAPHICS
         XOR A
         LD (0B15BH),A
         RET
 
+; Write SAVE.CAS: the 16-byte application header, then the 49DFH-byte game
+; payload at B621H. Output A as LOAD_BLOCK, also stored in B15BH on success.
 TVC_SAVE_GAME:
         CALL TVC_MAP_GAME_PAYLOAD
-        LD A,(TVC_SCENARIO_ID_RUN)
+        LD A,(TVC_SCENARIO_ID)
         LD (TVC_SAVE_HEADER+0EH),A
         LD A,50H               ; device 5, disk output
         LD (1705H),A
@@ -200,7 +219,7 @@ TVC_SAVE_GAME:
         LD (0B6BH),A           ; non-buffered access
         LD DE,TVC_SAVE_NAME
         LD A,53H               ; open for output
-        CALL TVC_END_DOS_RUN
+        CALL TVC_END_DOS
         OR A
         RET NZ
 
@@ -211,7 +230,7 @@ TVC_SAVE_HEADER_NEXT:
         PUSH BC
         PUSH HL
         LD A,51H               ; character output
-        CALL TVC_END_DOS_RUN
+        CALL TVC_END_DOS
         POP HL
         POP BC
         OR A
@@ -222,11 +241,11 @@ TVC_SAVE_HEADER_NEXT:
         LD BC,49DFH
         LD DE,0B621H
         LD A,52H               ; block output
-        CALL TVC_END_DOS_RUN
+        CALL TVC_END_DOS
 TVC_SAVE_CLOSE:
         PUSH AF
         LD A,54H               ; close output file
-        CALL TVC_END_DOS_RUN
+        CALL TVC_END_DOS
         LD C,A
         POP AF
         OR C
@@ -236,9 +255,7 @@ TVC_SAVE_CLOSE:
         RET
 
 TVC_MAP_GAME_PAYLOAD:
-        LD A,0B0H              ; U0, U1, U2, and U3, including B621H-FFFFH
-        LD (0003H),A
-        OUT (02H),A
+        SET_PAGING 0B0H         ; U0, U1, U2, and U3, including B621H-FFFFH
         RET
 
 TVC_SAVE_NAME:
@@ -246,54 +263,40 @@ TVC_SAVE_NAME:
 TVC_SAVE_HEADER:
         DB 00H                 ; reserved application-header marker
         DB 00H                 ; data file type
-        DW 49DFH              ; original payload length
+        DW 49DFH               ; original payload length
         DB 00H                 ; no autorun
         DS 9,00H               ; remaining application-header fields
         DB 00H                 ; port use: scenario ID (64H-71H) for Gxx
         DB 00H
 
-TVC_SUPPORT_RUN EQU 21BCH
-TVC_LARGE_NATIVE_LOW_RUN EQU 2880H
-TVC_LARGE_NATIVE_LOW_SIZE EQU 1640H ; 89 glyphs * 64 bytes
-TVC_LARGE_NATIVE_SCRATCH_RUN EQU 3EC0H ; one converted raw-glyph fallback
-TVC_LARGE_NATIVE_HIGH_RUN EQU 4000H
-TVC_LARGE_NATIVE_HIGH_SIZE EQU 1800H ; 82 tiles + three lookup pages
-TVC_MAP_COLUMN_PAGE EQU 55H        ; Gxx pages, see cpc_graphics.py
-TVC_TEMP_COLUMN_PAGE EQU 56H
-TVC_GLYPH_MAP_PAGE EQU 57H
-TVC_GXX_PALETTE EQU 5480H
-TVC_CONVERT_TABLE_RUN EQU 0B000H ; hidden VID0 nibble table, see TVC_SET_LARGE_CONVERT_COLOR
-TVC_CONVERT_TABLE_PAGE EQU 0B0H
-TVC_HIDDEN_CODE_RUN EQU 0BC00H
-
-; Printable codes 20H-7FH from the original B139H-indexed font are converted
-; offline. The build patches these reserved bytes in LOADER.CAS; they remain at
-; their load address and are accessible while VID0 replaces page 2.
+; Printable codes 20H-7FH of the original B139H-indexed font, converted
+; offline (graphics.extract_main_font): 16 bytes a character, two GRAPHICS 4
+; bytes for each of eight rows. The font stays at its load address, in U0,
+; so it can be read while VID0 replaces page 2.
 TVC_NATIVE_FONT:
-        DEFS 0600H
+        INCBIN "lasersqd_tvc_font.bin"
 TVC_NATIVE_FONT_END:
+        ASSERT TVC_NATIVE_FONT_END-TVC_NATIVE_FONT = 0600H, "native font must be 96 characters of 16 bytes"
 
-; Relocatable support copied to U0 RAM at 21BCH after LSCODE is loaded. Page 0
-; remains mapped to U0 in the BASIC/game map, giving the port enough room for
-; the original keyboard and graphics entry-point replacements. Keep absolute
-; references inside this image limited to fixed game/TVC addresses; branches
-; within the copied image are relative.
+; The support image, assembled for 21BCH, where the bootstrap copies it
+; once LSCODE has loaded. Page 0 stays U0 in the game's paging, which
+; gives the replacement keyboard, screen and graphics routines room here.
 TVC_SUPPORT_IMAGE:
+        PHASE TVC_SUPPORT_RUN
+
 ; TVC replacement for the hardware-specific 5E28H entry. The game needs U0,
 ; U1, U2, and U3 together. Firmware interrupts map SYS or the disk ROM over
 ; page 3, so play stays with interrupts disabled.
 TVC_MAIN_ENTRY:
         DI
-        LD A,0B0H
-        LD (0003H),A
-        OUT (02H),A
-        LD HL,5B00H
+        SET_PAGING 0B0H         ; U0, U1, U2, U3
+        LD HL,5B00H             ; clear the game workspace 5B00H-5E25H
         LD DE,5B01H
         LD (HL),00H
         LD BC,0325H
         LDIR
         XOR A
-        OUT (00H),A
+        OUT (00H),A             ; black border
         NOP
         ; The TVC firmware interrupt path uses a substantially deeper stack
         ; than the Spectrum IM 1 handler. Keep it in U0 so interrupt-time
@@ -306,7 +309,6 @@ TVC_MAIN_ENTRY:
 ; 12 KiB, then restore the normal R1, R2, and GRAPHICS 4 before the game. It lives in
 ; the support image because the loader prefix has no room before the font.
 TVC_END_LOADING_SCREEN:
-TVC_END_LOADING_SCREEN_RUN EQU TVC_SUPPORT_RUN+TVC_END_LOADING_SCREEN-TVC_SUPPORT_IMAGE
         LD A,(0003H)
         PUSH AF
         AND 0DFH                ; map VID0 into page 2
@@ -318,19 +320,9 @@ TVC_END_LOADING_SCREEN_RUN EQU TVC_SUPPORT_RUN+TVC_END_LOADING_SCREEN-TVC_SUPPOR
         LDIR
         POP AF
         OUT (02H),A
-        LD A,01H
-        OUT (70H),A
-        LD A,40H
-        OUT (71H),A             ; R1: 64 displayed bytes
-        LD A,02H
-        OUT (70H),A
-        LD A,4BH
-        OUT (71H),A             ; R2: firmware sync position 75
-        LD A,(0B13H)
-        AND 0FCH
-        OR 01H
-        LD (0B13H),A
-        OUT (06H),A             ; GRAPHICS 4, preserve sound/control bits
+        SET_CRTC 01H,40H        ; R1: 64 displayed bytes
+        SET_CRTC 02H,4BH        ; R2: firmware sync position 75
+        SET_VIDEO_MODE 01H      ; GRAPHICS 4, preserve sound/control bits
         RET
 
 ; Replacement for Spectrum ROM KEY-SCAN at 028EH. Return the original Spectrum
@@ -407,21 +399,21 @@ TVC_KEY_SCAN_6:
 ; select the normal-game green profile for the next screen clear.
 TVC_CONTROLS_SKIP:
         LD A,01H
-        LD (TVC_PALETTE_ID_RUN),A
+        LD (TVC_PALETTE_ID),A
         RET
 
 ; The team/armour setup routine begins at 9D55H with a common screen clear.
 ; Select its dedicated green/cyan/yellow profile before tail-calling that clear.
 TVC_TEAM_SETUP_CLEAR:
         LD A,02H
-        LD (TVC_PALETTE_ID_RUN),A
+        LD (TVC_PALETTE_ID),A
         JP 602CH
 
 ; A370H is the common deployment-screen clear for both players. Use a
 ; placement profile that keeps the original cyan and yellow team fields distinct.
 TVC_PLACEMENT_SCREEN_CLEAR:
         LD A,03H
-        LD (TVC_PALETTE_ID_RUN),A
+        LD (TVC_PALETTE_ID),A
         JP 602CH
 
 ; B1F7H constructs the hidden-movement interstitial. Give that temporary
@@ -430,7 +422,7 @@ TVC_PLACEMENT_SCREEN_CLEAR:
 ; 875AH unit-information clear shares the same table-preservation helper.
 TVC_MOVEMENT_SCREEN_CLEAR:
         LD A,04H
-        CALL TVC_BEGIN_TEMP_SCREEN_RUN
+        CALL TVC_BEGIN_TEMP_SCREEN
         CALL 602CH
         JR TVC_END_TEMP_SCREEN
 
@@ -451,13 +443,13 @@ TVC_UNIT_INFO_SCREEN_CLEAR:
         PUSH AF
         LD A,01H
 TVC_TEMP_SCREEN_CLEAR:
-        CALL TVC_BEGIN_TEMP_SCREEN_RUN
+        CALL TVC_BEGIN_TEMP_SCREEN
         POP AF
         CALL 602DH
 TVC_END_TEMP_SCREEN:
         PUSH AF
-        LD A,(TVC_TEMP_LARGE_LOADED_RUN)
-        LD (TVC_LARGE_TABLE_LOADED_RUN),A
+        LD A,(TVC_TEMP_LARGE_LOADED)
+        LD (TVC_LARGE_TABLE_LOADED),A
         POP AF
         RET
 
@@ -465,12 +457,11 @@ TVC_END_TEMP_SCREEN:
 ; following clear cannot recolor it. Restore the saved loaded flag with
 ; TVC_END_TEMP_SCREEN after that clear returns.
 TVC_BEGIN_TEMP_SCREEN:
-TVC_BEGIN_TEMP_SCREEN_RUN EQU TVC_SUPPORT_RUN+TVC_BEGIN_TEMP_SCREEN-TVC_SUPPORT_IMAGE
-        LD (TVC_PALETTE_ID_RUN),A
-        LD A,(TVC_LARGE_TABLE_LOADED_RUN)
-        LD (TVC_TEMP_LARGE_LOADED_RUN),A
+        LD (TVC_PALETTE_ID),A
+        LD A,(TVC_LARGE_TABLE_LOADED)
+        LD (TVC_TEMP_LARGE_LOADED),A
         XOR A
-        LD (TVC_LARGE_TABLE_LOADED_RUN),A
+        LD (TVC_LARGE_TABLE_LOADED),A
         RET
 
 ; B1F7H returns to 5E95H immediately before normal tactical play begins.
@@ -481,8 +472,8 @@ TVC_MOVEMENT_COMPLETE:
         PUSH DE
         PUSH HL
         LD A,05H
-        LD (TVC_PALETTE_ID_RUN),A
-        CALL TVC_APPLY_PALETTE_RUN
+        LD (TVC_PALETTE_ID),A
+        CALL TVC_APPLY_PALETTE
         POP HL
         POP DE
         POP BC
@@ -496,7 +487,7 @@ TVC_MOVEMENT_COMPLETE:
 TVC_FIRE_SCREEN_EXIT:
 TVC_UNIT_INFO_SCREEN_EXIT:
         LD A,05H
-        LD (TVC_PALETTE_ID_RUN),A
+        LD (TVC_PALETTE_ID),A
         JP 602CH
 
 ; Replacement for the original 693FH-6942H attribute-store sequence used by
@@ -528,7 +519,7 @@ TVC_STORE_ATTRIBUTE_AND_REDRAW:
         RRCA
         AND 07H
         OR D                    ; complete attribute row 0-23
-        CALL TVC_RECOLOR_ATTRIBUTE_CELL_RUN
+        CALL TVC_RECOLOR_ATTRIBUTE_CELL
         POP HL
         POP DE
         POP BC
@@ -543,34 +534,21 @@ TVC_STORE_ATTRIBUTE_AND_REDRAW:
 ; return the same bits. Read those five keys and the TVC joystick on keyboard
 ; row 8 together, so no control method needs to be selected.
 TVC_GAME_KEYS:
-TVC_GAME_KEYS_RUN EQU TVC_SUPPORT_RUN+TVC_GAME_KEYS-TVC_SUPPORT_IMAGE
         LD E,0FFH
 
-        LD A,(0B11H)
-        AND F0H
-        OR 02H
-        OUT (03H),A
-        IN A,(58H)             ; row 2: Q at column 6
+        READ_KEY_ROW 02H        ; row 2: Q at column 6
         BIT 6,A
         JR NZ,TVC_GAME_KEYS_A
         RES 1,E
 
 TVC_GAME_KEYS_A:
-        LD A,(0B11H)
-        AND F0H
-        OR 04H
-        OUT (03H),A
-        IN A,(58H)             ; row 4: A at column 6
+        READ_KEY_ROW 04H        ; row 4: A at column 6
         BIT 6,A
         JR NZ,TVC_GAME_KEYS_OP
         RES 2,E
 
 TVC_GAME_KEYS_OP:
-        LD A,(0B11H)
-        AND F0H
-        OR 03H
-        OUT (03H),A
-        IN A,(58H)             ; row 3: O at column 2, P at column 6
+        READ_KEY_ROW 03H        ; row 3: O at column 2, P at column 6
         BIT 2,A
         JR NZ,TVC_GAME_KEYS_P
         RES 4,E
@@ -580,21 +558,13 @@ TVC_GAME_KEYS_P:
         RES 3,E
 
 TVC_GAME_KEYS_SPACE:
-        LD A,(0B11H)
-        AND F0H
-        OR 07H
-        OUT (03H),A
-        IN A,(58H)             ; row 7: Space at column 5
+        READ_KEY_ROW 07H        ; row 7: Space at column 5
         BIT 5,A
         JR NZ,TVC_GAME_KEYS_JOYSTICK
         RES 0,E
 
 TVC_GAME_KEYS_JOYSTICK:
-        LD A,(0B11H)
-        AND F0H
-        OR 08H
-        OUT (03H),A
-        IN A,(58H)             ; row 8: fire/up/down/right/left
+        READ_KEY_ROW 08H        ; row 8: fire/up/down/right/left
         BIT 3,A                 ; external joystick fire
         JR NZ,TVC_GAME_KEYS_UP
         RES 0,E
@@ -630,25 +600,25 @@ TVC_GAME_KEYS_DONE:
 TVC_MULTILOAD:
         CP 68H
         JR NZ,TVC_MULTILOAD_ID
-        LD DE,TVC_EXPANSION_NAME_RUN
+        LD DE,TVC_EXPANSION_NAME
         LD HL,0000H             ; no U3 half
-        CALL TVC_LOAD_PAYLOAD_RUN
+        CALL TVC_LOAD_PAYLOAD
         OR A
-        JP NZ,TVC_MULTILOAD_FAIL_RUN
+        JP NZ,TVC_MULTILOAD_FAIL
         CALL 0B621H
         OR A                    ; 00H: X, back to the scenario menu
-        JP Z,TVC_MULTILOAD_FAIL_RUN
+        JP Z,TVC_MULTILOAD_FAIL
 TVC_MULTILOAD_ID:
-        LD (TVC_SCENARIO_ID_RUN),A
-        CALL TVC_SCENARIO_NAMES_RUN
-        JP NZ,TVC_MULTILOAD_FAIL_RUN
-        CALL TVC_LOAD_GAME_PAYLOAD_RUN
+        LD (TVC_SCENARIO_ID),A
+        CALL TVC_SCENARIO_NAMES
+        JP NZ,TVC_MULTILOAD_FAIL
+        CALL TVC_LOAD_GAME_PAYLOAD
         OR A
-        JP NZ,TVC_MULTILOAD_FAIL_RUN
-        LD A,(TVC_SCENARIO_ID_RUN)
-        CALL TVC_LOAD_SCENARIO_GRAPHICS_RUN
+        JP NZ,TVC_MULTILOAD_FAIL
+        LD A,(TVC_SCENARIO_ID)
+        CALL TVC_LOAD_SCENARIO_GRAPHICS
         OR A
-        JP NZ,TVC_MULTILOAD_FAIL_RUN
+        JP NZ,TVC_MULTILOAD_FAIL
         LD (0B15BH),A           ; original success flag
         RET
 
@@ -656,7 +626,6 @@ TVC_MULTILOAD_ID:
 ; DE = Lxx payload name and HL = Gxx graphics name, xx being the ID in hex;
 ; NZ for any other ID.
 TVC_SCENARIO_NAMES:
-TVC_SCENARIO_NAMES_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_NAMES-TVC_SUPPORT_IMAGE
         CP 67H                  ; saved game
         JR Z,TVC_SCENARIO_NAMES_BAD
         CP 64H
@@ -668,12 +637,12 @@ TVC_SCENARIO_NAMES_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_NAMES-TVC_SUPPORT_IMAGE
         RRCA
         RRCA
         RRCA
-        LD HL,TVC_BLOCK_NAME_RUN+2
-        CALL TVC_SCENARIO_NAME_DIGIT_RUN
+        LD HL,TVC_BLOCK_NAME+2
+        CALL TVC_SCENARIO_NAME_DIGIT
         LD A,C
-        CALL TVC_SCENARIO_NAME_DIGIT_RUN
-        LD DE,TVC_BLOCK_NAME_RUN
-        LD HL,TVC_GRAPHICS_NAME_RUN
+        CALL TVC_SCENARIO_NAME_DIGIT
+        LD DE,TVC_BLOCK_NAME
+        LD HL,TVC_GRAPHICS_NAME
         XOR A
         RET
 TVC_SCENARIO_NAMES_BAD:
@@ -682,14 +651,13 @@ TVC_SCENARIO_NAMES_BAD:
 
 ; Store the hex digit for the low nibble of A at (HL) in both names.
 TVC_SCENARIO_NAME_DIGIT:
-TVC_SCENARIO_NAME_DIGIT_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_NAME_DIGIT-TVC_SUPPORT_IMAGE
         AND 0FH
         ADD A,90H
         DAA
         ADC A,40H
         DAA
         LD (HL),A
-        LD DE,TVC_GRAPHICS_NAME_RUN-TVC_BLOCK_NAME_RUN
+        LD DE,TVC_GRAPHICS_NAME-TVC_BLOCK_NAME
         PUSH HL
         ADD HL,DE
         LD (HL),A
@@ -700,9 +668,8 @@ TVC_SCENARIO_NAME_DIGIT_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_NAME_DIGIT-TVC_SUPP
 ; Load the pre-coloured Gxx tile file for scenario ID A. Output A follows
 ; LOAD_BLOCK, or is nonzero without loading for an unknown ID.
 TVC_LOAD_SCENARIO_GRAPHICS:
-TVC_LOAD_SCENARIO_GRAPHICS_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_SCENARIO_GRAPHICS-TVC_SUPPORT_IMAGE
-        LD (TVC_SCENARIO_ID_RUN),A
-        CALL TVC_SCENARIO_NAMES_RUN
+        LD (TVC_SCENARIO_ID),A
+        CALL TVC_SCENARIO_NAMES
         LD A,01H
         RET NZ
         EX DE,HL
@@ -711,13 +678,12 @@ TVC_LOAD_SCENARIO_GRAPHICS_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_SCENARIO_GRAPHICS-TV
         RET NZ
         ; Adopt the scenario's CPC-derived pens 1-3; the next clear applies them.
         LD HL,TVC_GXX_PALETTE+1
-        LD DE,TVC_PALETTES_RUN+1
+        LD DE,TVC_PALETTES+1
         LD BC,0003H
         LDIR
         RET
 
 TVC_MULTILOAD_FAIL:
-TVC_MULTILOAD_FAIL_RUN EQU TVC_SUPPORT_RUN+TVC_MULTILOAD_FAIL-TVC_SUPPORT_IMAGE
         LD A,0B0H               ; U0, U1, U2, U3
         LD (0003H),A
         OUT (02H),A
@@ -728,24 +694,19 @@ TVC_MULTILOAD_FAIL_RUN EQU TVC_SUPPORT_RUN+TVC_MULTILOAD_FAIL-TVC_SUPPORT_IMAGE
         RET
 
 TVC_BLOCK_NAME:
-TVC_BLOCK_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_BLOCK_NAME-TVC_SUPPORT_IMAGE
         DB 3,"L00"              ; digits filled in by TVC_SCENARIO_NAMES
 TVC_GRAPHICS_NAME:
-TVC_GRAPHICS_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_GRAPHICS_NAME-TVC_SUPPORT_IMAGE
         DB 3,"G00"
 TVC_EXPANSION_NAME:
-TVC_EXPANSION_NAME_RUN EQU TVC_SUPPORT_RUN+TVC_EXPANSION_NAME-TVC_SUPPORT_IMAGE
         DB 3,"EXP"
 TVC_SCENARIO_ID:
-TVC_SCENARIO_ID_RUN EQU TVC_SUPPORT_RUN+TVC_SCENARIO_ID-TVC_SUPPORT_IMAGE
         DB 00H                 ; last loaded scenario block ID, saved in SAVE.CAS
 
 ; Write the four values for ports 60H-63H. The CPC-derived presentation uses
 ; one palette on every screen, so the profile ID in A no longer selects
 ; colors; the profile hooks remain at their original transitions.
 TVC_APPLY_PALETTE:
-TVC_APPLY_PALETTE_RUN EQU TVC_SUPPORT_RUN+TVC_APPLY_PALETTE-TVC_SUPPORT_IMAGE
-        LD HL,TVC_PALETTES_RUN
+        LD HL,TVC_PALETTES
         LD BC,0060H
         LD E,04H
 TVC_APPLY_PALETTE_NEXT:
@@ -755,44 +716,39 @@ TVC_APPLY_PALETTE_NEXT:
         INC C
         DEC E
         JR NZ,TVC_APPLY_PALETTE_NEXT
-        JP TVC_BUILD_ATTRIBUTE_TABLE_RUN
+        JP TVC_BUILD_ATTRIBUTE_TABLE
 
 TVC_PALETTES:
-TVC_PALETTES_RUN EQU TVC_SUPPORT_RUN+TVC_PALETTES-TVC_SUPPORT_IMAGE
         ; CPC pens 0-3 as TVC colors. Starts as scenario 1's black, bright
         ; red (pink), bright magenta (pastel magenta), and bright white; each
         ; Gxx load replaces pens 1-3 with that scenario's CPC colors.
         DB 00H,44H,45H,55H
 
 TVC_PALETTE_ID:
-TVC_PALETTE_ID_RUN EQU TVC_SUPPORT_RUN+TVC_PALETTE_ID-TVC_SUPPORT_IMAGE
         DB 00H                 ; start with the scenario-menu profile
 TVC_ATTRIBUTE_TABLE_PALETTE:
-TVC_ATTRIBUTE_TABLE_PALETTE_RUN EQU TVC_SUPPORT_RUN+TVC_ATTRIBUTE_TABLE_PALETTE-TVC_SUPPORT_IMAGE
         DB 0FFH                ; B239H still holds the original font
 TVC_CLEAR_SP:
-TVC_CLEAR_SP_RUN EQU TVC_SUPPORT_RUN+TVC_CLEAR_SP-TVC_SUPPORT_IMAGE
         DW 0000H
 
 ; Build 64 delta/paper byte pairs at B239H, retiring the original Spectrum
 ; font after its printable glyphs have been converted offline. Dynamic text
 ; draws can then reduce an attribute to one lookup instead of mapping colors.
 TVC_BUILD_ATTRIBUTE_TABLE:
-TVC_BUILD_ATTRIBUTE_TABLE_RUN EQU TVC_SUPPORT_RUN+TVC_BUILD_ATTRIBUTE_TABLE-TVC_SUPPORT_IMAGE
-        LD A,(TVC_PALETTE_ID_RUN)
-        LD HL,TVC_ATTRIBUTE_TABLE_PALETTE_RUN
+        LD A,(TVC_PALETTE_ID)
+        LD HL,TVC_ATTRIBUTE_TABLE_PALETTE
         CP (HL)
         RET Z
         LD (HL),A
         XOR A
 TVC_BUILD_ATTRIBUTE_NEXT:
         PUSH AF
-        CALL TVC_SELECT_INK_RUN
-        LD A,(TVC_INK_SLOT_RUN)
-        CALL TVC_SLOT_PATTERN_RUN
+        CALL TVC_SELECT_INK
+        LD A,(TVC_INK_SLOT)
+        CALL TVC_SLOT_PATTERN
         LD B,A
-        LD A,(TVC_PAPER_SLOT_RUN)
-        CALL TVC_SLOT_PATTERN_RUN
+        LD A,(TVC_PAPER_SLOT)
+        CALL TVC_SLOT_PATTERN
         LD C,A
         XOR B
         LD B,A
@@ -822,11 +778,7 @@ TVC_CLEAR_SCREEN:
         LD BC,02FFH
         LD (HL),A
         LDDR
-        LD A,(0B13H)
-        AND 0FCH
-        OR 01H
-        LD (0B13H),A
-        OUT (06H),A             ; GRAPHICS 4, preserve sound/control bits
+        SET_VIDEO_MODE 01H      ; GRAPHICS 4, preserve sound/control bits
         XOR A
         OUT (0CH),A             ; page 2 and display both select VID0
         LD A,(0003H)
@@ -837,42 +789,21 @@ TVC_CLEAR_SCREEN:
         ; Play keeps interrupts disabled, so the stack can fill the displayed
         ; 12 KiB with paper black and preserve the hidden native assets.
         DI
-        LD (TVC_CLEAR_SP_RUN),SP
+        LD (TVC_CLEAR_SP),SP
         LD SP,0B000H
         LD HL,0000H
         LD B,00H                ; 256 passes of 48 bytes
 TVC_CLEAR_FILL:
+        REPT 24
         PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
-        PUSH HL
+        ENDR
         DJNZ TVC_CLEAR_FILL
-        LD SP,(TVC_CLEAR_SP_RUN)
+        LD SP,(TVC_CLEAR_SP)
         POP AF
         LD (0003H),A
         OUT (02H),A             ; restore U2 while leaving U3 mapped
-        LD A,(TVC_PALETTE_ID_RUN)
-        CALL TVC_APPLY_PALETTE_RUN
+        LD A,(TVC_PALETTE_ID)
+        CALL TVC_APPLY_PALETTE
         POP AF                  ; original clear preserved its input attribute
         RET
 
@@ -880,46 +811,43 @@ TVC_CLEAR_FILL:
 ; paper through the active profile's eight-entry color map. This preserves
 ; reverse-video attributes such as 70H (black ink on bright-yellow paper).
 TVC_SELECT_INK:
-TVC_SELECT_INK_RUN EQU TVC_SUPPORT_RUN+TVC_SELECT_INK-TVC_SUPPORT_IMAGE
         PUSH AF
         AND 07H
-        CALL TVC_MAP_COLOR_RUN
-        LD (TVC_INK_SLOT_RUN),A
+        CALL TVC_MAP_COLOR
+        LD (TVC_INK_SLOT),A
         POP AF
         RRCA
         RRCA
         RRCA
         AND 07H
-        CALL TVC_MAP_COLOR_RUN
-        LD (TVC_PAPER_SLOT_RUN),A
+        CALL TVC_MAP_COLOR
+        LD (TVC_PAPER_SLOT),A
         OR A
         RET Z                   ; black paper needs no collision fallback
         LD C,A
-        LD A,(TVC_INK_SLOT_RUN)
+        LD A,(TVC_INK_SLOT)
         CP C
         RET NZ
         XOR A
-        LD (TVC_INK_SLOT_RUN),A  ; same non-black slot: use black ink
+        LD (TVC_INK_SLOT),A  ; same non-black slot: use black ink
         RET
 
 ; Input A is a Spectrum color index 0-7. Output A is the active profile's
 ; GRAPHICS 4 palette slot.
 TVC_MAP_COLOR:
-TVC_MAP_COLOR_RUN EQU TVC_SUPPORT_RUN+TVC_MAP_COLOR-TVC_SUPPORT_IMAGE
         LD E,A
-        LD A,(TVC_PALETTE_ID_RUN)
+        LD A,(TVC_PALETTE_ID)
         ADD A,A
         ADD A,A
         ADD A,A
         ADD A,E
         LD E,A
         LD D,00H
-        LD HL,TVC_INK_PALETTE_MAPS_RUN
+        LD HL,TVC_INK_PALETTE_MAPS
         ADD HL,DE
         LD A,(HL)
         RET
 TVC_INK_PALETTE_MAPS:
-TVC_INK_PALETTE_MAPS_RUN EQU TVC_SUPPORT_RUN+TVC_INK_PALETTE_MAPS-TVC_SUPPORT_IMAGE
         ; Spectrum inks: black, blue, red, magenta, green, cyan, yellow, white
         ; Matches the CPC release: green/cyan/blue labels in pastel magenta,
         ; red/magenta prompts in pink, yellow/white text and highlights white.
@@ -934,21 +862,18 @@ TVC_INK_PALETTE_MAPS_RUN EQU TVC_SUPPORT_RUN+TVC_INK_PALETTE_MAPS-TVC_SUPPORT_IM
 ; Convert a GRAPHICS 4 palette slot to the byte pattern for four pixels.
 ; Input A = slot 0-3, output A = 00H/F0H/0FH/FFH.
 TVC_SLOT_PATTERN:
-TVC_SLOT_PATTERN_RUN EQU TVC_SUPPORT_RUN+TVC_SLOT_PATTERN-TVC_SUPPORT_IMAGE
         LD E,A
         LD D,00H
-        LD HL,TVC_SLOT_PATTERNS_RUN
+        LD HL,TVC_SLOT_PATTERNS
         ADD HL,DE
         LD A,(HL)
         RET
 TVC_SLOT_PATTERNS:
-TVC_SLOT_PATTERNS_RUN EQU TVC_SUPPORT_RUN+TVC_SLOT_PATTERNS-TVC_SUPPORT_IMAGE
         DB 00H,0F0H,0FH,0FFH
 
 ; Input L = character row, H = byte column. Output BC = 5800H attribute and
 ; HL = VID0 cell address. DE is preserved.
 TVC_CELL_ADDRESS:
-TVC_CELL_ADDRESS_RUN EQU TVC_SUPPORT_RUN+TVC_CELL_ADDRESS-TVC_SUPPORT_IMAGE
         LD A,L
         RRCA
         RRCA
@@ -976,10 +901,10 @@ TVC_DRAW_NORMAL:
         PUSH HL
         PUSH DE
         PUSH BC
-        CALL TVC_TEXT_FONT_RUN
+        CALL TVC_TEXT_FONT
         LD HL,(5CFEH)
         LD A,(5D00H)
-        CALL TVC_TEXT_CELL_RUN
+        CALL TVC_TEXT_CELL
 TVC_DRAW_NORMAL_ROW:
         LD A,(DE)
         AND B
@@ -999,7 +924,7 @@ TVC_DRAW_NORMAL_ROW:
         INC H
         BIT 0,H
         JR NZ,TVC_DRAW_NORMAL_ROW
-        CALL TVC_TEXT_DONE_RUN
+        CALL TVC_TEXT_DONE
         POP BC
         LD B,00H
         LD A,(5D00H)
@@ -1014,14 +939,14 @@ TVC_DRAW_DOUBLE:
         PUSH DE
         PUSH BC
         PUSH AF
-        CALL TVC_TEXT_FONT_RUN
+        CALL TVC_TEXT_FONT
         LD HL,(5CFEH)
         LD A,(5D00H)
-        CALL TVC_DRAW_DOUBLE_HALF_RUN
+        CALL TVC_DRAW_DOUBLE_HALF
         LD HL,(5CFEH)
         INC L
         LD A,(5D01H)
-        CALL TVC_DRAW_DOUBLE_HALF_RUN
+        CALL TVC_DRAW_DOUBLE_HALF
         POP AF
         POP BC
         POP DE
@@ -1031,8 +956,7 @@ TVC_DRAW_DOUBLE:
 ; Draw four native source rows at DE twice each into one cell. Input A is
 ; the attribute, L the row, H the column. DE advances by eight bytes.
 TVC_DRAW_DOUBLE_HALF:
-TVC_DRAW_DOUBLE_HALF_RUN EQU TVC_SUPPORT_RUN+TVC_DRAW_DOUBLE_HALF-TVC_SUPPORT_IMAGE
-        CALL TVC_TEXT_CELL_RUN
+        CALL TVC_TEXT_CELL
 TVC_DRAW_DOUBLE_ROW:
         LD A,(DE)
         AND B
@@ -1058,15 +982,11 @@ TVC_DRAW_DOUBLE_ROW:
         BIT 0,H
         JR NZ,TVC_DRAW_DOUBLE_ROW
 TVC_TEXT_DONE:
-TVC_TEXT_DONE_RUN EQU TVC_SUPPORT_RUN+TVC_TEXT_DONE-TVC_SUPPORT_IMAGE
-        LD A,(TVC_NATIVE_MAPPER_RUN)
-        LD (0003H),A
-        OUT (02H),A
+        RESTORE_PAGING TVC_NATIVE_MAPPER
         RET
 
 ; Input A = character code. Output DE = its slot-3 native font rows.
 TVC_TEXT_FONT:
-TVC_TEXT_FONT_RUN EQU TVC_SUPPORT_RUN+TVC_TEXT_FONT-TVC_SUPPORT_IMAGE
         SUB 20H
         LD L,A
         LD H,00H
@@ -1083,9 +1003,8 @@ TVC_TEXT_FONT_RUN EQU TVC_SUPPORT_RUN+TVC_TEXT_FONT-TVC_SUPPORT_IMAGE
 ; attribute, return its B239H pair as B=ink XOR paper and C=paper, return
 ; HL as the VID0 cell, and map VID0 into page 2.
 TVC_TEXT_CELL:
-TVC_TEXT_CELL_RUN EQU TVC_SUPPORT_RUN+TVC_TEXT_CELL-TVC_SUPPORT_IMAGE
         PUSH AF
-        CALL TVC_CELL_ADDRESS_RUN
+        CALL TVC_CELL_ADDRESS
         POP AF
         LD (BC),A
         AND 3FH
@@ -1100,11 +1019,7 @@ TVC_TEXT_CELL_RUN EQU TVC_SUPPORT_RUN+TVC_TEXT_CELL-TVC_SUPPORT_IMAGE
         LD C,A
         POP AF
         LD B,A
-        LD A,(0003H)
-        LD (TVC_NATIVE_MAPPER_RUN),A
-        AND 0DFH
-        LD (0003H),A
-        OUT (02H),A
+        MAP_VID0_SAVING TVC_NATIVE_MAPPER
         RET
 
 ; All 185 scenario-specific large descriptors are converted offline. Entries
@@ -1122,39 +1037,26 @@ TVC_DRAW_LARGE_GRID:
 ; cursor restore and the 6181H/646CH/64B0H scroll redraws. A indexes the
 ; table at B716H; E79FH entries come from the precolored cache.
 TVC_DRAW_TILE:
-        LD HL,TVC_DRAW_LARGE_LOOKUP_MAPPED_RUN
+        LD HL,TVC_DRAW_LARGE_LOOKUP_MAPPED
 TVC_DRAW_DESCRIPTORS:
         LD DE,(0B716H)
-        LD (TVC_LARGE_DESCRIPTOR_PTR_RUN),DE
+        LD (TVC_LARGE_DESCRIPTOR_PTR),DE
         LD C,A
-        LD A,(0003H)
-        LD (TVC_NATIVE_MAPPER_RUN),A
-        AND 0DFH
-        LD (0003H),A
-        OUT (02H),A
+        MAP_VID0_SAVING TVC_NATIVE_MAPPER
         LD A,C
-        CALL TVC_JP_HL_RUN
-        LD A,(TVC_NATIVE_MAPPER_RUN)
-        LD (0003H),A
-        OUT (02H),A
+        CALL TVC_JP_HL
+        RESTORE_PAGING TVC_NATIVE_MAPPER
         RET
-TVC_JP_HL:
-TVC_JP_HL_RUN EQU TVC_SUPPORT_RUN+TVC_JP_HL-TVC_SUPPORT_IMAGE
+TVC_JP_HL:                      ; CALL TVC_JP_HL calls the routine at HL
         JP (HL)
 
 ; Replacement for the original 60AFH glyph draw. A is a Spectrum glyph; the
 ; Gxx glyph map selects its CPC tile, or the raw converter when none matches.
 TVC_DRAW_LARGE:
         LD C,A
-        LD A,(0003H)
-        LD (TVC_NATIVE_MAPPER_RUN),A
-        AND 0DFH
-        LD (0003H),A
-        OUT (02H),A
-        CALL TVC_DRAW_LARGE_GLYPH_MAPPED_RUN
-        LD A,(TVC_NATIVE_MAPPER_RUN)
-        LD (0003H),A
-        OUT (02H),A
+        MAP_VID0_SAVING TVC_NATIVE_MAPPER
+        CALL TVC_DRAW_LARGE_GLYPH_MAPPED
+        RESTORE_PAGING TVC_NATIVE_MAPPER
         RET
 
 ; Native replacement for the common 844CH Spectrum pixel plotter. It keeps
@@ -1276,48 +1178,43 @@ TVC_PLOT_RESTORE:
 ; Recolor one cell after the game changes only its Spectrum attribute. Input
 ; A=row, C=column, B=old attribute, E=new attribute.
 TVC_RECOLOR_ATTRIBUTE_CELL:
-TVC_RECOLOR_ATTRIBUTE_CELL_RUN EQU TVC_SUPPORT_RUN+TVC_RECOLOR_ATTRIBUTE_CELL-TVC_SUPPORT_IMAGE
-        LD (TVC_NATIVE_ROW_RUN),A
+        LD (TVC_NATIVE_ROW),A
         LD A,C
-        LD (TVC_NATIVE_COLUMN_RUN),A
+        LD (TVC_NATIVE_COLUMN),A
         LD A,E
-        LD (TVC_RECOLOR_NEW_ATTRIBUTE_RUN),A
+        LD (TVC_RECOLOR_NEW_ATTRIBUTE),A
         LD A,B
-        CALL TVC_SELECT_INK_RUN
-        LD A,(TVC_INK_SLOT_RUN)
-        LD (TVC_OLD_INK_SLOT_RUN),A
-        LD A,(TVC_PAPER_SLOT_RUN)
-        LD (TVC_OLD_PAPER_SLOT_RUN),A
-        LD A,(TVC_RECOLOR_NEW_ATTRIBUTE_RUN)
-        CALL TVC_SELECT_INK_RUN
-        LD A,(TVC_INK_SLOT_RUN)
+        CALL TVC_SELECT_INK
+        LD A,(TVC_INK_SLOT)
+        LD (TVC_OLD_INK_SLOT),A
+        LD A,(TVC_PAPER_SLOT)
+        LD (TVC_OLD_PAPER_SLOT),A
+        LD A,(TVC_RECOLOR_NEW_ATTRIBUTE)
+        CALL TVC_SELECT_INK
+        LD A,(TVC_INK_SLOT)
         LD C,A
-        LD A,(TVC_OLD_PAPER_SLOT_RUN)
+        LD A,(TVC_OLD_PAPER_SLOT)
         CP C
         JR NZ,TVC_RECOLOR_NO_SWAP
-        LD A,(TVC_PAPER_SLOT_RUN)
+        LD A,(TVC_PAPER_SLOT)
         LD C,A
-        LD A,(TVC_OLD_INK_SLOT_RUN)
+        LD A,(TVC_OLD_INK_SLOT)
         CP C
         JR NZ,TVC_RECOLOR_NO_SWAP
-        CALL TVC_SLOT_PATTERN_RUN
+        CALL TVC_SLOT_PATTERN
         LD C,A
-        LD A,(TVC_OLD_PAPER_SLOT_RUN)
-        CALL TVC_SLOT_PATTERN_RUN
+        LD A,(TVC_OLD_PAPER_SLOT)
+        CALL TVC_SLOT_PATTERN
         XOR C
         JR TVC_RECOLOR_SET_XOR
 TVC_RECOLOR_NO_SWAP:
         XOR A                    ; collision fallback keeps the rendered pair
 TVC_RECOLOR_SET_XOR:
-        LD (TVC_RECOLOR_DELTA_RUN),A
-        LD A,(0003H)
-        LD (TVC_NATIVE_MAPPER_RUN),A
-        AND 0DFH
-        LD (0003H),A
-        OUT (02H),A
-        LD HL,(TVC_NATIVE_ROW_RUN)
-        CALL TVC_CELL_ADDRESS_RUN
-        LD A,(TVC_RECOLOR_DELTA_RUN)
+        LD (TVC_RECOLOR_DELTA),A
+        MAP_VID0_SAVING TVC_NATIVE_MAPPER
+        LD HL,(TVC_NATIVE_ROW)
+        CALL TVC_CELL_ADDRESS
+        LD A,(TVC_RECOLOR_DELTA)
         LD C,A
         LD B,08H
 TVC_RECOLOR_ROW:
@@ -1335,9 +1232,7 @@ TVC_RECOLOR_ROW:
         INC H
 TVC_RECOLOR_NEXT:
         DJNZ TVC_RECOLOR_ROW
-        LD A,(TVC_NATIVE_MAPPER_RUN)
-        LD (0003H),A
-        OUT (02H),A
+        RESTORE_PAGING TVC_NATIVE_MAPPER
         RET
 
 ; Batch-only replacement for the original 616EH tile descriptor lookup; VID0
@@ -1347,12 +1242,11 @@ TVC_RECOLOR_NEXT:
 ; sprites rewritten by 6D10H); a glyph map value of FFH, or any other
 ; descriptor table, uses the raw Spectrum converter.
 TVC_DRAW_LARGE_LOOKUP_MAPPED:
-TVC_DRAW_LARGE_LOOKUP_MAPPED_RUN EQU TVC_SUPPORT_RUN+TVC_DRAW_LARGE_LOOKUP_MAPPED-TVC_SUPPORT_IMAGE
         LD B,A
         LD L,A
         LD H,00H
         ADD HL,HL
-        LD DE,(TVC_LARGE_DESCRIPTOR_PTR_RUN)
+        LD DE,(TVC_LARGE_DESCRIPTOR_PTR)
         ADD HL,DE
         LD A,(HL)
         LD (5D00H),A
@@ -1375,7 +1269,6 @@ TVC_DRAW_LARGE_COLUMN:
         JR C,TVC_DRAW_LARGE_TILE
 ; Input C = Spectrum glyph and (5D00H) = attribute; VID0 mapped.
 TVC_DRAW_LARGE_GLYPH_MAPPED:
-TVC_DRAW_LARGE_GLYPH_MAPPED_RUN EQU TVC_SUPPORT_RUN+TVC_DRAW_LARGE_GLYPH_MAPPED-TVC_SUPPORT_IMAGE
         LD H,TVC_GLYPH_MAP_PAGE
         LD L,C
         LD A,(HL)
@@ -1400,15 +1293,14 @@ TVC_DRAW_LARGE_DESCRIPTOR_LOW:
         JR TVC_DRAW_LARGE_SOURCE_MAPPED
 TVC_DRAW_LARGE_LOOKUP_RAW:
         LD A,C
-        CALL TVC_CONVERT_RAW_LARGE_MAPPED_RUN
+        CALL TVC_CONVERT_RAW_LARGE_MAPPED
         LD HL,TVC_LARGE_NATIVE_SCRATCH_RUN
 
 ; Draw one final-color 16x16 native source at HL. VID0 must already be mapped.
 TVC_DRAW_LARGE_SOURCE_MAPPED:
-TVC_DRAW_LARGE_SOURCE_MAPPED_RUN EQU TVC_SUPPORT_RUN+TVC_DRAW_LARGE_SOURCE_MAPPED-TVC_SUPPORT_IMAGE
         PUSH HL
         LD HL,(5CFEH)
-        CALL TVC_CELL_ADDRESS_RUN
+        CALL TVC_CELL_ADDRESS
         LD A,(5D00H)
         LD (BC),A
         INC C
@@ -1430,7 +1322,6 @@ TVC_DRAW_LARGE_LOWER_ATTRIBUTE:
 ; DE is the first VID0 byte. Keep this hot loop in U0: opcode fetches from
 ; VID0 incur video wait states. LDI's BC count ends the tile.
 TVC_COPY_LARGE_SCANLINES:
-TVC_COPY_LARGE_SCANLINES_RUN EQU TVC_SUPPORT_RUN+TVC_COPY_LARGE_SCANLINES-TVC_SUPPORT_IMAGE
         LD BC,0040H
 TVC_COPY_LARGE_ROW:
         LDI
@@ -1445,53 +1336,38 @@ TVC_COPY_LARGE_ROW:
         INC D
         JR TVC_COPY_LARGE_ROW
 
-; Writable state kept inside the relocated support image. The native large
-; table begins at 2880H; the build rejects any overlap.
+; Writable state kept inside the support image. The native large table
+; begins at 2880H; an ASSERT at the end of the image rejects any overlap.
 TVC_INK_SLOT:
-TVC_INK_SLOT_RUN EQU TVC_SUPPORT_RUN+TVC_INK_SLOT-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; TVC_SELECT_INK result: ink palette slot 0-3
 TVC_PAPER_SLOT:
-TVC_PAPER_SLOT_RUN EQU TVC_SUPPORT_RUN+TVC_PAPER_SLOT-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; and paper palette slot 0-3
 TVC_LARGE_SOURCE_PTR:
-TVC_LARGE_SOURCE_PTR_RUN EQU TVC_SUPPORT_RUN+TVC_LARGE_SOURCE_PTR-TVC_SUPPORT_IMAGE
-        DW 0000H
+        DW 0000H                ; unused; kept so the image layout is unchanged
 TVC_LARGE_DESCRIPTOR_PTR:
-TVC_LARGE_DESCRIPTOR_PTR_RUN EQU TVC_SUPPORT_RUN+TVC_LARGE_DESCRIPTOR_PTR-TVC_SUPPORT_IMAGE
-        DW 0000H
+        DW 0000H                ; the descriptor table (B716H) of this draw
 TVC_LARGE_TABLE_LOADED:
-TVC_LARGE_TABLE_LOADED_RUN EQU TVC_SUPPORT_RUN+TVC_LARGE_TABLE_LOADED-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; nonzero: the large-glyph table is built
 TVC_TEMP_LARGE_LOADED:
-TVC_TEMP_LARGE_LOADED_RUN EQU TVC_SUPPORT_RUN+TVC_TEMP_LARGE_LOADED-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; its value saved across a temporary screen
 TVC_RAW_LARGE_GLYPH:
-TVC_RAW_LARGE_GLYPH_RUN EQU TVC_SUPPORT_RUN+TVC_RAW_LARGE_GLYPH-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; glyph TVC_CONVERT_RAW_LARGE_MAPPED converts
 TVC_LARGE_CONVERT_DEST:
-TVC_LARGE_CONVERT_DEST_RUN EQU TVC_SUPPORT_RUN+TVC_LARGE_CONVERT_DEST-TVC_SUPPORT_IMAGE
-        DW 0000H
+        DW 0000H                ; TVC_CONVERT_LARGE_SOURCE destination
 TVC_NATIVE_ROW:
-TVC_NATIVE_ROW_RUN EQU TVC_SUPPORT_RUN+TVC_NATIVE_ROW-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; TVC_RECOLOR_ATTRIBUTE_CELL row; loaded with
 TVC_NATIVE_COLUMN:
-TVC_NATIVE_COLUMN_RUN EQU TVC_SUPPORT_RUN+TVC_NATIVE_COLUMN-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; the column as L, H for TVC_CELL_ADDRESS
 TVC_NATIVE_MAPPER:
-TVC_NATIVE_MAPPER_RUN EQU TVC_SUPPORT_RUN+TVC_NATIVE_MAPPER-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; paging saved by MAP_VID0_SAVING
 TVC_OLD_INK_SLOT:
-TVC_OLD_INK_SLOT_RUN EQU TVC_SUPPORT_RUN+TVC_OLD_INK_SLOT-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; recolor: the old attribute's slots
 TVC_OLD_PAPER_SLOT:
-TVC_OLD_PAPER_SLOT_RUN EQU TVC_SUPPORT_RUN+TVC_OLD_PAPER_SLOT-TVC_SUPPORT_IMAGE
         DB 00H
 TVC_RECOLOR_DELTA:
-TVC_RECOLOR_DELTA_RUN EQU TVC_SUPPORT_RUN+TVC_RECOLOR_DELTA-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; recolor: the XOR applied to the cell's bytes
 TVC_RECOLOR_NEW_ATTRIBUTE:
-TVC_RECOLOR_NEW_ATTRIBUTE_RUN EQU TVC_SUPPORT_RUN+TVC_RECOLOR_NEW_ATTRIBUTE-TVC_SUPPORT_IMAGE
-        DB 00H
+        DB 00H                  ; recolor: the new Spectrum attribute
 
 ; Read the 49DFH game payload to B621H-FFFFH. VT-DOS selects the 64K+ page-0
 ; alias for any transfer that reaches C000H, so every device read stays at or
@@ -1501,34 +1377,32 @@ TVC_RECOLOR_NEW_ATTRIBUTE_RUN EQU TVC_SUPPORT_RUN+TVC_RECOLOR_NEW_ATTRIBUTE-TVC_
 ; TVC_LOAD_PAYLOAD takes HL = C000H for the whole payload, or 0000H to stop
 ; after B621H-BFFFH (EXP.CAS).
 TVC_LOAD_GAME_PAYLOAD:
-TVC_LOAD_GAME_PAYLOAD_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_GAME_PAYLOAD-TVC_SUPPORT_IMAGE
         LD HL,0C000H
 TVC_LOAD_PAYLOAD:
-TVC_LOAD_PAYLOAD_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_PAYLOAD-TVC_SUPPORT_IMAGE
-        LD (TVC_LOAD_PAYLOAD_U3_RUN),HL
+        LD (TVC_LOAD_PAYLOAD_U3),HL
         LD A,0B0H               ; U0, U1, U2, U3
         LD (0003H),A
         OUT (02H),A
         LD A,0D0H
         LD (1705H),A
         OR 03H
-        CALL TVC_END_DOS_RUN
+        CALL TVC_END_DOS
         OR A
         RET NZ
 
         LD BC,0010H
         LD DE,19DFH
-        CALL TVC_READ_OPEN_BLOCK_RUN
+        CALL TVC_READ_OPEN_BLOCK
         OR A
         JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
 
         LD BC,0C000H-0B621H     ; 09DFH, last byte BFFF
         LD DE,0B621H
-        CALL TVC_READ_OPEN_BLOCK_RUN
+        CALL TVC_READ_OPEN_BLOCK
         OR A
         JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
 
-        LD DE,(TVC_LOAD_PAYLOAD_U3_RUN)
+        LD DE,(TVC_LOAD_PAYLOAD_U3)
 TVC_LOAD_GAME_PAYLOAD_CHUNK:
         LD A,D                  ; zero: past FFFFH, or no U3 half requested
         OR E
@@ -1536,7 +1410,7 @@ TVC_LOAD_GAME_PAYLOAD_CHUNK:
         PUSH DE
         LD BC,1000H
         LD DE,TVC_LARGE_NATIVE_LOW_RUN
-        CALL TVC_READ_OPEN_BLOCK_RUN
+        CALL TVC_READ_OPEN_BLOCK
         POP HL
         OR A
         JR NZ,TVC_LOAD_GAME_PAYLOAD_CLOSE
@@ -1550,53 +1424,53 @@ TVC_LOAD_GAME_PAYLOAD_CHUNK:
 
 TVC_LOAD_GAME_PAYLOAD_CLOSE:
         PUSH AF
-        LD A,(1705H)
-        OR 04H
-        CALL TVC_END_DOS_RUN
+        DOS_CALL 04H,TVC_END_DOS
         POP AF
         OR A
         RET
 
 TVC_LOAD_PAYLOAD_U3:
-TVC_LOAD_PAYLOAD_U3_RUN EQU TVC_SUPPORT_RUN+TVC_LOAD_PAYLOAD_U3-TVC_SUPPORT_IMAGE
         DW 0000H
 
+; Block-read BC bytes to DE from the open input file. Output A as LOAD_BLOCK.
 TVC_READ_OPEN_BLOCK:
-TVC_READ_OPEN_BLOCK_RUN EQU TVC_SUPPORT_RUN+TVC_READ_OPEN_BLOCK-TVC_SUPPORT_IMAGE
         LD A,(1705H)
         OR 82H
-        JP TVC_END_DOS_RUN
+        JP TVC_END_DOS
 
 ; VT-DOS returns with interrupts enabled. The firmware IM 1 stub then selects
 ; SYS or the disk ROM in page 3, and the command line can run and return to
 ; its caller. Laser Squad has no EI of its own. Restore U0/U1/U2/U3 and DI
 ; before the next game instruction fetches C000H-FFFFH.
 TVC_END_DOS:
-TVC_END_DOS_RUN EQU TVC_SUPPORT_RUN+TVC_END_DOS-TVC_SUPPORT_IMAGE
         CALL 001BH
         PUSH AF
         DI
-        LD A,0B0H
-        LD (0003H),A
-        OUT (02H),A
+        SET_PAGING 0B0H
         POP AF
         RET
 
+TVC_SUPPORT_RUN_END:
+        DEPHASE
 TVC_SUPPORT_IMAGE_END:
+TVC_SUPPORT_SIZE EQU TVC_SUPPORT_RUN_END-TVC_SUPPORT_RUN
+        ASSERT TVC_SUPPORT_IMAGE <= TVC_SUPPORT_RUN, "the bootstrap's backward copy needs the image at or below its run address"
+        ASSERT TVC_SUPPORT_RUN_END <= TVC_LARGE_NATIVE_LOW_RUN, "support image overlaps the native graphics at 2880H"
 
-; The bootstrap copies this tail into hidden VID0 before any VT-DOS call can
-; reuse its U0 source range, freeing scarce U0 support space.
+; The hidden code, assembled for BC00H. The bootstrap copies it into VID0
+; before any VT-DOS call can reuse its U0 source range, freeing scarce U0
+; support space. It runs only while VID0 is mapped into page 2.
 TVC_HIDDEN_CODE_IMAGE:
+        PHASE TVC_HIDDEN_CODE_RUN
 
 ; Convert one original Spectrum glyph to the 64-byte U0 scratch buffer using
 ; its current attribute. This is only for non-map callers and temporary
 ; descriptor tables; the main E79FH map never executes it.
 TVC_CONVERT_RAW_LARGE_MAPPED:
-TVC_CONVERT_RAW_LARGE_MAPPED_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_CONVERT_RAW_LARGE_MAPPED-TVC_HIDDEN_CODE_IMAGE
-        LD (TVC_RAW_LARGE_GLYPH_RUN),A
+        LD (TVC_RAW_LARGE_GLYPH),A
         LD A,(5D00H)
-        CALL TVC_SET_LARGE_CONVERT_COLOR_RUN
-        LD A,(TVC_RAW_LARGE_GLYPH_RUN)
+        CALL TVC_SET_LARGE_CONVERT_COLOR
+        LD A,(TVC_RAW_LARGE_GLYPH)
         LD L,A
         LD H,00H
         ADD HL,HL
@@ -1607,32 +1481,30 @@ TVC_CONVERT_RAW_LARGE_MAPPED_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_CONVERT_RAW_LARGE_M
         LD DE,0E8DFH
         ADD HL,DE
         LD DE,TVC_LARGE_NATIVE_SCRATCH_RUN
-        JP TVC_CONVERT_LARGE_SOURCE_RUN
+        JP TVC_CONVERT_LARGE_SOURCE
 
 ; Build the converter's nibble table for one Spectrum attribute. Entry n and
 ; entry n*16 of the B000H page hold the final byte for Spectrum nibble n:
 ; paper XOR ((n*11H) AND (ink XOR paper)). Skip the rebuild when the
 ; delta/paper pair is unchanged.
 TVC_SET_LARGE_CONVERT_COLOR:
-TVC_SET_LARGE_CONVERT_COLOR_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_SET_LARGE_CONVERT_COLOR-TVC_HIDDEN_CODE_IMAGE
-        CALL TVC_SELECT_INK_RUN
-        LD A,(TVC_INK_SLOT_RUN)
-        CALL TVC_SLOT_PATTERN_RUN
+        CALL TVC_SELECT_INK
+        LD A,(TVC_INK_SLOT)
+        CALL TVC_SLOT_PATTERN
         LD C,A
-        LD A,(TVC_PAPER_SLOT_RUN)
-        CALL TVC_SLOT_PATTERN_RUN
+        LD A,(TVC_PAPER_SLOT)
+        CALL TVC_SLOT_PATTERN
         LD B,A
         XOR C
         LD C,A
-        LD HL,(TVC_CONVERT_PAIR_RUN)
+        LD HL,(TVC_CONVERT_PAIR)
         OR A
         SBC HL,BC
         RET Z
-        LD (TVC_CONVERT_PAIR_RUN),BC
+        LD (TVC_CONVERT_PAIR),BC
         LD D,TVC_CONVERT_TABLE_PAGE
         LD HL,TVC_CONVERT_TABLE_RUN+0FH
 TVC_SET_LARGE_CONVERT_ENTRY:
-TVC_SET_LARGE_CONVERT_ENTRY_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_SET_LARGE_CONVERT_ENTRY-TVC_HIDDEN_CODE_IMAGE
         LD A,L
         RLCA
         RLCA
@@ -1645,36 +1517,35 @@ TVC_SET_LARGE_CONVERT_ENTRY_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_SET_LARGE_CONVERT_EN
         LD (HL),A
         LD (DE),A
         DEC L
-        JP P,TVC_SET_LARGE_CONVERT_ENTRY_RUN
+        JP P,TVC_SET_LARGE_CONVERT_ENTRY
         RET
 
 ; Expand four quadrant-ordered Spectrum blocks into sixteen contiguous
 ; four-byte native scanlines. Input HL=Spectrum source, DE=native destination.
 TVC_CONVERT_LARGE_SOURCE:
-TVC_CONVERT_LARGE_SOURCE_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_CONVERT_LARGE_SOURCE-TVC_HIDDEN_CODE_IMAGE
-        LD (TVC_LARGE_CONVERT_DEST_RUN),DE
-        CALL TVC_CONVERT_LARGE_QUADRANT_RUN
-        LD DE,(TVC_LARGE_CONVERT_DEST_RUN)
+        LD (TVC_LARGE_CONVERT_DEST),DE
+        CALL TVC_CONVERT_LARGE_QUADRANT
+        LD DE,(TVC_LARGE_CONVERT_DEST)
         INC DE
         INC DE
-        CALL TVC_CONVERT_LARGE_QUADRANT_RUN
-        LD DE,(TVC_LARGE_CONVERT_DEST_RUN)
+        CALL TVC_CONVERT_LARGE_QUADRANT
+        LD DE,(TVC_LARGE_CONVERT_DEST)
         LD A,E
         ADD A,20H
         LD E,A
         JR NC,TVC_CONVERT_LARGE_BOTTOM_LEFT
         INC D
 TVC_CONVERT_LARGE_BOTTOM_LEFT:
-        CALL TVC_CONVERT_LARGE_QUADRANT_RUN
-        LD DE,(TVC_LARGE_CONVERT_DEST_RUN)
+        CALL TVC_CONVERT_LARGE_QUADRANT
+        LD DE,(TVC_LARGE_CONVERT_DEST)
         LD A,E
         ADD A,22H
         LD E,A
         JR NC,TVC_CONVERT_LARGE_BOTTOM_RIGHT
         INC D
 TVC_CONVERT_LARGE_BOTTOM_RIGHT:
-        CALL TVC_CONVERT_LARGE_QUADRANT_RUN
-        LD DE,(TVC_LARGE_CONVERT_DEST_RUN)
+        CALL TVC_CONVERT_LARGE_QUADRANT
+        LD DE,(TVC_LARGE_CONVERT_DEST)
         LD A,E
         ADD A,40H
         LD E,A
@@ -1686,7 +1557,6 @@ TVC_CONVERT_LARGE_BOTTOM_RIGHT:
 ; row. DE starts inside a 64-aligned destination, so its row offsets never
 ; carry and the quadrant ends when the row field (E AND 1CH) wraps to zero.
 TVC_CONVERT_LARGE_QUADRANT:
-TVC_CONVERT_LARGE_QUADRANT_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_CONVERT_LARGE_QUADRANT-TVC_HIDDEN_CODE_IMAGE
         LD B,TVC_CONVERT_TABLE_PAGE
 TVC_CONVERT_LARGE_BYTE:
         LD A,(HL)
@@ -1711,8 +1581,11 @@ TVC_CONVERT_LARGE_BYTE:
 ; Last delta/paper pair in the B000H table. A delta of 01H is impossible, so
 ; the first conversion always builds the table.
 TVC_CONVERT_PAIR:
-TVC_CONVERT_PAIR_RUN EQU TVC_HIDDEN_CODE_RUN+TVC_CONVERT_PAIR-TVC_HIDDEN_CODE_IMAGE
         DB 01H                  ; delta
         DB 00H                  ; paper
 
+TVC_HIDDEN_CODE_RUN_END:
+        DEPHASE
 TVC_HIDDEN_CODE_IMAGE_END:
+TVC_HIDDEN_CODE_SIZE EQU TVC_HIDDEN_CODE_RUN_END-TVC_HIDDEN_CODE_RUN
+        ASSERT TVC_HIDDEN_CODE_SIZE <= 0400H, "hidden code exceeds VID0 3C00H-3FFFH"

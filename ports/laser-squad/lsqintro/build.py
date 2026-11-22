@@ -30,14 +30,6 @@ def rom_path() -> Path:
     return find_runtime_root(find_tool("rtvc")) / "roms" / ROM_NAME
 
 
-def db_lines(data: bytes) -> str:
-    rows = []
-    for offset in range(0, len(data), 16):
-        chunk = data[offset : offset + 16]
-        rows.append("        DB " + ",".join(f"{byte:02X}H" for byte in chunk))
-    return "\n".join(rows)
-
-
 # The scroller's message, in capitals: the text band is 8 lines high, which
 # cuts off the descenders of the ROM font's lower-case letters.
 MESSAGE = (
@@ -150,24 +142,17 @@ def star_bytes() -> bytes:
     return bytes(blob)
 
 
-def source() -> str:
-    text = (ROOT / "intro.asm").read_text(encoding="utf-8")
-    banner = (ROOT / "banner.tvc").read_bytes()
-    if len(banner) != 5760:
-        raise SystemExit(f"banner.tvc is {len(banner)} bytes, need 5760")
+def write_tables(build_dir: Path) -> None:
+    """Write the generated tables that intro.asm INCBINs from build_dir."""
     notes, tune = tune_tables()
-    replacements = {
-        "; {{STARS}}": db_lines(star_bytes()),
-        "; {{FEED}}": db_lines(feed_bytes()),
-        "; {{NOTES}}": db_lines(notes),
-        "; {{TUNE}}": db_lines(tune),
-        "; {{BANNER}}": db_lines(banner),
+    tables = {
+        "stars.bin": star_bytes(),
+        "feed.bin": feed_bytes(),
+        "notes.bin": notes,
+        "tune.bin": tune,
     }
-    for marker, block in replacements.items():
-        if marker not in text:
-            raise SystemExit(f"missing {marker} in intro.asm")
-        text = text.replace(marker, block, 1)
-    return text
+    for name, data in tables.items():
+        (build_dir / name).write_bytes(data)
 
 
 def basic_line(build_dir: Path) -> bytes:
@@ -197,12 +182,13 @@ def build(build_dir: Path = BUILD_DIR, dist_dir: Path = DIST_DIR) -> Path:
     """Assemble the intro into dist_dir/intro.cas and return its path."""
     build_dir.mkdir(parents=True, exist_ok=True)
     dist_dir.mkdir(parents=True, exist_ok=True)
-    generated = build_dir / "intro.gen.asm"
     toml = build_dir / "intro.toml"
     cas = dist_dir / "intro.cas"
-    generated.write_text(source(), encoding="utf-8")
-    run_tool("rtvc-asm", ["--format", "cas", generated, "-o", cas])
-    run_tool("rtvc-asm", ["--format", "toml", generated, "-o", toml])
+    write_tables(build_dir)
+    source = ROOT / "intro.asm"
+    includes = ["-I", build_dir, "-I", ROOT.parent / "src"]
+    run_tool("rtvc-asm", ["--format", "cas", *includes, source, "-o", cas])
+    run_tool("rtvc-asm", ["--format", "toml", *includes, source, "-o", toml])
     doc = parse_rtvc_toml(toml)
     segments = doc["segments"]
     if len(segments) != 1:

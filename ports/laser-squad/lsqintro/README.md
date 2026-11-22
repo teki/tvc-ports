@@ -13,11 +13,14 @@ boot palette (00H, 50H, 44H, 41H) on a blank screen, then returns from `USR`.
 so BASIC goes on to load the game. `../build.py` builds the intro and writes
 it to the disk as `INTRO.CAS`, before the game's files.
 
-- `intro.asm`: interrupt-driven source; `build.py` fills its `{{...}}` data markers.
+- `intro.asm`: interrupt-driven source. It `INCBIN`s `banner.tvc` and the
+  tables `build.py` generates, and uses `SET_CRTC` and `READ_KEY_ROW` from
+  [../src/tvc.inc](../src/tvc.inc).
 - `banner.tvc`: 5,760-byte 16-color banner (90 lines of 64 bytes): a space
   marine firing a laser at a combat robot. `banner.py` draws it (and
   `build/banner-preview.png`); run it again after changing the drawing.
-- `build.py`: generates `build/intro.gen.asm`, assembles `dist/intro.cas`,
+- `build.py`: writes the star, scroller-feed, note, and tune tables to
+  `build/*.bin`, assembles `dist/intro.cas`,
   patches its BASIC line with `rtvc-basic`, and writes `build/intro.toml` and
   `build/intro.sym`. `build(build_dir, dist_dir)` is what the disk build calls.
 - `run.py`: starts headless rtvc with `dist/intro.cas`, saves two screenshots
