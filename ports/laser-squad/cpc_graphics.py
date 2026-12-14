@@ -67,6 +67,14 @@ DEATH_FRAMES_POINTER = 0xB720
 DEATH_RECORD_SIZE = 4
 DEATH_RECORD_COUNT = 8
 
+# Other glyphs drawn straight through 60AFH: 7F98H plays the FFH-terminated
+# ring sequence at B64EH, 8371H alternates the hit glyphs at B653H and B654H,
+# and 6436H draws the framed box, glyph AFH.
+RING_GLYPHS_ADDR = 0xB64E
+RING_GLYPHS_MAX = 8
+HIT_GLYPH_ADDR = 0xB653
+BOX_GLYPH = 0xAF
+
 # Map values below 6EH have a 12-byte record at (B726H); byte 8 is the door
 # type (1 closed, 2 open, 3 locked) and byte 9 the value after OPEN/CLOSE.
 DOOR_RECORDS_POINTER = 0xB726
@@ -224,6 +232,29 @@ def _death_frames(scenario: bytes) -> bytes:
     pointer = DEATH_FRAMES_POINTER - SCENARIO_ADDR
     start = int.from_bytes(scenario[pointer:pointer + 2], "little") - SCENARIO_ADDR
     return scenario[start:start + DEATH_RECORD_SIZE * DEATH_RECORD_COUNT]
+
+
+def _direct_glyphs(scenario: bytes) -> list[int]:
+    """Return glyphs the engine draws straight through 60AFH, most visible first.
+
+    The death frames (83A6H) come first, by kind, then the hit glyphs at
+    B653H/B654H (8371H), glyph AFH (6436H), and the ring sequence at B64EH
+    (7F98H), which is single-coloured white either way.
+    """
+    def byte(address: int) -> int:
+        return scenario[address - SCENARIO_ADDR]
+
+    frames = _death_frames(scenario)
+    glyphs = [glyph for index, glyph in enumerate(frames) if index % DEATH_RECORD_SIZE]
+    glyphs += [byte(HIT_GLYPH_ADDR), byte(HIT_GLYPH_ADDR + 1), BOX_GLYPH]
+    for address in range(RING_GLYPHS_ADDR, RING_GLYPHS_ADDR + RING_GLYPHS_MAX):
+        if byte(address) == 0xFF:
+            break
+        glyphs.append(byte(address))
+    return list(dict.fromkeys(
+        glyph for glyph in glyphs
+        if 0 < glyph < LARGE_GLYPH_COUNT and any(_spectrum_glyph(scenario, glyph))
+    ))
 
 
 def _cpc_death_frames(cpc: bytes, table: bytes) -> bytes | None:
@@ -425,13 +456,15 @@ def cpc_palette(cpc: bytes) -> bytes:
 
 def cpc_tile_set(
     scenario: bytes, cpc: bytes, derived_units: bytes | None = None,
+    derived_frames: dict[int, int] | None = None,
 ) -> tuple[list[bytes], bytes, bytes, bytes]:
     """Use the CPC tiles and lookup columns for one scenario.
 
     derived_units marks a block from derive_cpc_scenario and gives its unit
     table. Unit sprites without a CPC match then stay on the raw converter,
     which colours them with their live team attribute, instead of borrowing
-    the closest CPC soldier.
+    the closest CPC soldier. derived_frames gives the donor's tiles for
+    glyphs drawn straight through 60AFH.
     """
     def cpc_bytes(address: int, size: int) -> bytes:
         start = address - CPC_SCENARIO_ADDR
@@ -480,26 +513,30 @@ def cpc_tile_set(
     )
     if derived_units is None:
         # Death frames that nothing else names would fall to the raw
-        # converter; take the CPC frame when it draws the same sprite. Like
-        # unit rows, frames pair by position, so they use the row limit: the
-        # CPC redrew the body (114) at distance 38, while scenario 1's
-        # renumbered 139-141 exceed 60.
+        # converter; take the frame the CPC's own table draws. Frames pair by
+        # position, so no shape check: the CPC redrew the body (114), and
+        # scenario 1's kind 2 dies in CPC sparks (139-141) instead of the
+        # Spectrum's crumbling figure (the user's choice).
         frames = _death_frames(scenario)
         cpc_frames = _cpc_death_frames(cpc, frames)
         if cpc_frames is not None:
             glyph_map = bytearray(glyph_map)
             for index, (glyph, tile) in enumerate(zip(frames, cpc_frames)):
                 if (index % DEATH_RECORD_SIZE and glyph < LARGE_GLYPH_COUNT
-                        and glyph_map[glyph] == RAW_GLYPH and 0 < tile < MAX_TILES
-                        and _shape_distance(
-                            _spectrum_mask(_spectrum_glyph(scenario, glyph)),
-                            _background_masks(tiles[tile])) <= UNIT_ROW_LIMIT):
+                        and glyph_map[glyph] == RAW_GLYPH and 0 < tile < MAX_TILES):
                     glyph_map[glyph] = tile
             glyph_map = bytes(glyph_map)
     else:
         glyph_map = bytes(
             RAW_GLYPH if glyph in units and glyph not in unit_pairs
             and value not in (0, RAW_GLYPH) else value
+            for glyph, value in enumerate(glyph_map)
+        )
+        # Direct draws take the donor's tile; unit glyphs keep the rule above.
+        glyph_map = bytes(
+            derived_frames[glyph]
+            if derived_frames and glyph in derived_frames and glyph not in units
+            else value
             for glyph, value in enumerate(glyph_map)
         )
         temp_cpc = bytes(
@@ -568,7 +605,7 @@ def _donor_tiles(scenario: bytes, cpc: bytes):
 
 def derive_cpc_scenario(
     scenario: bytes, donors: dict[int, tuple[bytes, bytes]],
-) -> tuple[bytes, bytes, int, int]:
+) -> tuple[bytes, bytes, dict[int, int], int, int]:
     """Build a CPC-style scenario block for a scenario with no CPC release.
 
     The donor is the CPC scenario that shares the most glyph bitmaps. A
@@ -576,7 +613,8 @@ def derive_cpc_scenario(
     first); a unit glyph takes the donor's CPC soldier. Every other glyph is
     converted from the Spectrum bitmap with the INK_SLOTS colours and placed
     in a tile slot the scenario does not use, its own glyph number when free.
-    Returns (block, CPC unit table, donor ID, converted tile count).
+    Returns (block, CPC unit table, direct-draw glyph tiles, donor ID,
+    converted tile count).
     """
     def used_bitmaps(source: bytes) -> list[bytes]:
         result = []
@@ -630,8 +668,46 @@ def derive_cpc_scenario(
         for glyph in _unit_table(scenario)
     )
 
+    # Glyphs drawn straight through 60AFH (death frames, hit glyphs, the
+    # framed box, rings) take the tile the donor draws for the same bitmap,
+    # and those slots stay out of the free list. Before, converted tiles
+    # could overwrite them: Dead City, The Assassins 2 and Hostile Takeover
+    # drew the dying soldier's body in the raw converter's white. Glyphs a
+    # descriptor or unit row also names are left out (filler death records
+    # of absent kinds name terrain glyphs). The 171-tile table is nearly
+    # full for scenarios on the 64H tiles, so tiles are reserved in
+    # _direct_glyphs order while the converted tiles still fit. The rest use
+    # the raw converter rather than a shape match, which would find a
+    # converted tile (the first ring matched a filled pen-2 dot); the CPC
+    # rings are pen 3 on black, which is what the raw converter draws.
+    def direct_only(source: bytes) -> list[int]:
+        named = {glyph for _attribute, glyph in _descriptors(
+            source, LARGE_DESCRIPTOR_ADDR, LARGE_GLYPH_COUNT)}
+        named |= {glyph for _attribute, glyph in _descriptors(
+            source, TEMP_DESCRIPTOR_ADDR, TEMP_DESCRIPTOR_COUNT)}
+        named |= set(_unit_table(source))
+        return [glyph for glyph in _direct_glyphs(source) if glyph not in named]
+
+    donor_scenario = donors[donor_id][0]
+    donor_map = cpc_tile_set(donor_scenario, donor_cpc)[3]
+    donor_bitmaps: dict[bytes, int] = {}
+    for glyph in direct_only(donor_scenario):
+        if 0 < donor_map[glyph] < MAX_TILES:
+            donor_bitmaps.setdefault(_spectrum_glyph(donor_scenario, glyph), donor_map[glyph])
+
     used = {tile for tile in map_column + temp_column if isinstance(tile, int)}
     used |= set(units)
+    frames: dict[int, int] = {}
+    for glyph in direct_only(scenario):
+        tile = donor_bitmaps.get(_spectrum_glyph(scenario, glyph))
+        if tile is None:
+            continue
+        if tile not in used:
+            if sum(slot not in used for slot in range(1, MAX_TILES)) <= len(new_tiles):
+                frames[glyph] = RAW_GLYPH
+                continue
+            used.add(tile)
+        frames[glyph] = tile
     free = [tile for tile in range(1, MAX_TILES) if tile not in used]
     slots: dict[bytes, int] = {}
     for tile, glyphs in new_tiles.items():
@@ -655,7 +731,7 @@ def derive_cpc_scenario(
     put(CPC_TEMP_COLUMN_ADDR, bytes(resolve(tile) for tile in temp_column))
     for tile, slot in slots.items():
         put(CPC_TILE_ADDR + slot * TILE_SIZE, tile)
-    return bytes(block), units, donor_id, len(slots)
+    return bytes(block), units, frames, donor_id, len(slots)
 
 
 def spectrum_tile_set(scenario: bytes) -> tuple[list[bytes], bytes, bytes, bytes]:
@@ -704,6 +780,7 @@ def spectrum_tile_set(scenario: bytes) -> tuple[list[bytes], bytes, bytes, bytes
 
 def build_native_graphics(
     scenario: bytes, cpc: bytes | None, derived_units: bytes | None = None,
+    derived_frames: dict[int, int] | None = None,
 ) -> tuple[bytes, bytes]:
     """Return the U0 low and U1 high images loaded from one Gxx file."""
     if cpc is None:
@@ -711,7 +788,7 @@ def build_native_graphics(
         palette = DEFAULT_PALETTE
     else:
         tiles, map_column, temp_column, glyph_map = cpc_tile_set(
-            scenario, cpc, derived_units)
+            scenario, cpc, derived_units, derived_frames)
         palette = cpc_palette(cpc)
     if len(tiles) != MAX_TILES or any(len(tile) != TILE_SIZE for tile in tiles):
         raise ValueError("unexpected tile table shape")

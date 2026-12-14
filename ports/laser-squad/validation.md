@@ -403,6 +403,12 @@ past deployment.
   in play: a soldier killed in Paradise Valley or The Cyber Hordes leaves a
   coloured body with no white flash, and a Water Dweller stays the white
   creature on water in every facing and as it dies.
+- 2026-12-14, death frames in the other scenarios: a drawn-content diff
+  changed only the intended glyphs (see notes), the derived rings were
+  checked byte-identical to the CPC ring tiles, and `verify.py` passed.
+  Still to check in play: a dying soldier's body in Dead City, The
+  Assassins 2 and Hostile Takeover has no white flash, and the kind 2 unit
+  of The Assassins dies in sparks.
 
 ## Intro Chaining
 

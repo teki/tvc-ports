@@ -1374,12 +1374,44 @@ turned.
   descriptor or unit row names them, so they fell to the raw converter, and
   attribute `47H` drew the body white until the next redraw. The CPC block
   holds the same table with CPC tile numbers. Frames that would be raw now
-  take that tile when it draws the same sprite within the unit-row limit:
-  the CPC redrew the body (distance 38), and scenario 1's renumbered
-  `139-141` (62-129) stay unpaired. The Cyber Hordes had the same white body.
+  take the tile in the same position of that table. The CPC redrew the body
+  slightly (distance 38). The Cyber Hordes had the same white body.
 
-Only `G68` (glyph 114) and `G69` (100-102, 114, 134-137, 139-141) changed;
-every other Gxx is byte-identical.
+In that first fix, only `G68` (glyph 114) and `G69` (100-102, 114, 134-137,
+139-141) changed; every other Gxx was byte-identical.
+
+#### Death frames in the other scenarios (2026-12-14)
+
+An audit of every glyph the engine draws straight through `60AFH` found two
+more cases, both fixed with the user's approval:
+
+- Scenario 1's kind 2 dies in frames 141, 140, 139. The CPC table names
+  tiles 141-139 there too, but they hold different art: sparks over a strip
+  of floor, also used by `E65FH` entries 97-99 (whose Spectrum glyphs
+  182-184 lie past the table). The CPC therefore shows sparks where the
+  Spectrum shows a white crumbling figure. The user chose the CPC sparks, so
+  death frames pair by position with no shape check.
+- `derive_cpc_scenario` treated every tile no descriptor names as free and
+  filled it with converted glyphs. That overwrote the donor's death frames
+  (144-146, 148) in Dead City, The Assassins 2 and Hostile Takeover, so a
+  dying soldier's body flashed white there too, and tile 1 (the framed box,
+  glyph `AFH`, drawn by `6436H`) in every derived scenario. The derivation
+  now reserves the donor tile of each direct-draw glyph with the same
+  bitmap: death frames by kind, then the hit glyphs at `B653H`/`B654H`, the
+  box, and the `B64EH` rings. Glyphs a descriptor or unit row names are
+  skipped, since the filler death records of absent kinds name terrain.
+  The scenarios on the `64H` tiles have too few free slots for all of
+  them (The Assassins 2 needs 6 converted tiles and had 17 candidate
+  slots), so reservation stops while converted tiles still fit; the rest
+  use the raw converter. For the three Assassins-based scenarios that
+  leaves the box and the rings raw. The rings draw byte-identical to the
+  CPC tiles (pen 3 on black under attribute `47H`); the box loses its pen 1
+  accent, as before the fix.
+
+A drawn-content diff against the previous build changed only those glyphs:
+`G64` 139-141; `G6C`, `G6F`, `G70` 139-141, 144-146, 148 (and the rings,
+identical in pixels); `G6A` 135, 136, 140, 175; `G6B`, `G6D`, `G71` 175.
+Converted tiles moved slots in `G6A`-`G71` but draw the same.
 
 ### Intro on the disk (2026-11-05)
 

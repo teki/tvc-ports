@@ -260,14 +260,15 @@ def build(build_dir, out_dir):
         scenario_cas[payload_name] = payload_path
 
         graphics_name = f"G{scenario_id:02X}.CAS"
-        derived_units = None
+        derived_units = derived_frames = None
         if cpc is None:
-            cpc, derived_units, donor, converted = derive_cpc_scenario(payload, donors)
+            cpc, derived_units, derived_frames, donor, converted = derive_cpc_scenario(
+                payload, donors)
             print(f"{graphics_name}: CPC tiles of {donor:02X}H, "
                   f"{converted} converted from the Spectrum")
         else:
             print(f"{graphics_name}: CPC tiles")
-        low, high = build_native_graphics(payload, cpc, derived_units)
+        low, high = build_native_graphics(payload, cpc, derived_units, derived_frames)
         if len(low) != LARGE_LOW_SIZE or len(high) != LARGE_HIGH_SIZE:
             raise ValueError(f"unexpected {graphics_name} native graphics split")
         graphics_path = WORK_DIR / graphics_name.lower()

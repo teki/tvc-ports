@@ -474,7 +474,7 @@ def verify():
                 raise ValueError(f"{block_name}.CAS has unexpected CPC source")
             derived = None
             if cpc is None:
-                cpc, units, donor, _count = cpc_graphics.derive_cpc_scenario(
+                cpc, units, _frames, donor, _count = cpc_graphics.derive_cpc_scenario(
                     scenario, donors)
                 donor_cpc = cpc_blocks[donor]
                 start = 0x953F - 0x6369
