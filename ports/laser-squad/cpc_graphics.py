@@ -58,6 +58,15 @@ CPC_PALETTE_ADDR = 0x644E   # Gate Array colours for pens 1-3; pen 0 is black
 UNIT_ROWS_POINTER = 0xB71C
 UNIT_GLYPHS_POINTER = 0xB71E
 
+# 83A6H draws a dying unit's last three frames with 60AFH from a 4-byte
+# record per unit kind at (B720H): an attribute, then three glyphs. The CPC
+# block holds the same table with CPC tile numbers (its attribute bytes may
+# differ). Some frames appear nowhere else, such as the body (glyph 114) in
+# The Cyber Hordes and Paradise Valley.
+DEATH_FRAMES_POINTER = 0xB720
+DEATH_RECORD_SIZE = 4
+DEATH_RECORD_COUNT = 8
+
 # Map values below 6EH have a 12-byte record at (B726H); byte 8 is the door
 # type (1 closed, 2 open, 3 locked) and byte 9 the value after OPEN/CLOSE.
 DOOR_RECORDS_POINTER = 0xB726
@@ -162,6 +171,72 @@ def _native_mask(tile: bytes) -> list[int]:
 
 def _mask_distance(left: list[int], right: list[int]) -> int:
     return sum((a ^ b).bit_count() for a, b in zip(left, right))
+
+
+def _background_masks(tile: bytes) -> list[list[int]]:
+    """Return the tile's shape against each pen taken as its background.
+
+    Most CPC sprites are drawn on pen 0, but some fill their background with
+    another pen: Paradise Valley's Water Dweller is pen 3 on pen 2 water.
+    """
+    masks = []
+    for background in range(4):
+        rows = []
+        for line in range(16):
+            value = 0
+            for byte in tile[line * 4:line * 4 + 4]:
+                for pixel in range(4):
+                    pen = (byte >> (7 - pixel)) & 1 | ((byte >> (3 - pixel)) & 1) << 1
+                    value = value << 1 | (pen != background)
+            rows.append(value)
+        masks.append(rows)
+    return masks
+
+
+def _shape_distance(glyph: list[int], masks: list[list[int]]) -> int:
+    """Lit-pixel distance from a Spectrum glyph to a tile on its best background."""
+    return min(_mask_distance(glyph, mask) for mask in masks)
+
+
+def _accepted_unit_rows(
+    scenario: bytes, table: bytes, cpc_table: bytes, tiles: list[bytes],
+) -> list[tuple[int, int]]:
+    """Return (glyph, CPC tile) pairs from unit table rows that draw the same sprites."""
+    pairs = []
+    for row in range(0, len(table), 8):
+        row_pairs = [
+            (glyph, tile)
+            for glyph, tile in zip(table[row:row + 8], cpc_table[row:row + 8])
+            if 0 < tile < MAX_TILES
+        ]
+        distance = sum(
+            _shape_distance(_spectrum_mask(_spectrum_glyph(scenario, glyph)),
+                            _background_masks(tiles[tile]))
+            for glyph, tile in row_pairs
+        )
+        if row_pairs and distance <= UNIT_ROW_LIMIT * len(row_pairs):
+            pairs.extend(row_pairs)
+    return pairs
+
+
+def _death_frames(scenario: bytes) -> bytes:
+    """Return the (B720H) table of dying-unit attributes and frame glyphs."""
+    pointer = DEATH_FRAMES_POINTER - SCENARIO_ADDR
+    start = int.from_bytes(scenario[pointer:pointer + 2], "little") - SCENARIO_ADDR
+    return scenario[start:start + DEATH_RECORD_SIZE * DEATH_RECORD_COUNT]
+
+
+def _cpc_death_frames(cpc: bytes, table: bytes) -> bytes | None:
+    """Find the CPC copy of the death frame table, matching the glyph bytes only."""
+    frames = [index for index in range(len(table)) if index % DEATH_RECORD_SIZE]
+
+    def score(offset: int) -> int:
+        return sum(cpc[offset + index] == table[index] for index in frames)
+
+    best = max(range(len(cpc) - len(table) + 1), key=score)
+    if score(best) < len(frames) * 3 // 4:
+        return None
+    return cpc[best:best + len(table)]
 
 
 def _descriptors(scenario: bytes, address: int, count: int) -> list[tuple[int, int]]:
@@ -398,25 +473,30 @@ def cpc_tile_set(
                 zip(spectrum_map + temp_glyphs, map_column + temp_cpc))
             if tile < MAX_TILES and index not in unit_slots
         ]
-    masks = [_native_mask(tile) for tile in tiles]
-    unit_pairs = {}
-    for row in range(0, len(units), 8):
-        row_pairs = [
-            (glyph, tile)
-            for glyph, tile in zip(units[row:row + 8], cpc_units[row:row + 8])
-            if 0 < tile < MAX_TILES
-        ]
-        distance = sum(
-            _mask_distance(_spectrum_mask(_spectrum_glyph(scenario, glyph)), masks[tile])
-            for glyph, tile in row_pairs
-        )
-        if row_pairs and distance <= UNIT_ROW_LIMIT * len(row_pairs):
-            unit_pairs.update(row_pairs)
+    unit_pairs = dict(_accepted_unit_rows(scenario, units, cpc_units, tiles))
     glyph_map = _glyph_map(
         scenario, tiles, pairs, unit_pairs,
         set(units) if derived_units is None else set(unit_pairs),
     )
-    if derived_units is not None:
+    if derived_units is None:
+        # Death frames that nothing else names would fall to the raw
+        # converter; take the CPC frame when it draws the same sprite. Like
+        # unit rows, frames pair by position, so they use the row limit: the
+        # CPC redrew the body (114) at distance 38, while scenario 1's
+        # renumbered 139-141 exceed 60.
+        frames = _death_frames(scenario)
+        cpc_frames = _cpc_death_frames(cpc, frames)
+        if cpc_frames is not None:
+            glyph_map = bytearray(glyph_map)
+            for index, (glyph, tile) in enumerate(zip(frames, cpc_frames)):
+                if (index % DEATH_RECORD_SIZE and glyph < LARGE_GLYPH_COUNT
+                        and glyph_map[glyph] == RAW_GLYPH and 0 < tile < MAX_TILES
+                        and _shape_distance(
+                            _spectrum_mask(_spectrum_glyph(scenario, glyph)),
+                            _background_masks(tiles[tile])) <= UNIT_ROW_LIMIT):
+                    glyph_map[glyph] = tile
+            glyph_map = bytes(glyph_map)
+    else:
         glyph_map = bytes(
             RAW_GLYPH if glyph in units and glyph not in unit_pairs
             and value not in (0, RAW_GLYPH) else value
@@ -474,23 +554,11 @@ def _donor_tiles(scenario: bytes, cpc: bytes):
         cpc_bytes(CPC_TILE_ADDR + tile * TILE_SIZE, TILE_SIZE)
         for tile in range(1, MAX_TILES)
     ]
-    masks = [_native_mask(tile) for tile in tiles]
     table = _unit_table(scenario)
     cpc_units = _cpc_unit_table(cpc, table)
     units: dict[bytes, int] = {}
-    for row in range(0, len(table), 8):
-        row_pairs = [
-            (glyph, tile)
-            for glyph, tile in zip(table[row:row + 8], cpc_units[row:row + 8])
-            if 0 < tile < MAX_TILES
-        ]
-        distance = sum(
-            _mask_distance(_spectrum_mask(_spectrum_glyph(scenario, glyph)), masks[tile])
-            for glyph, tile in row_pairs
-        )
-        if row_pairs and distance <= UNIT_ROW_LIMIT * len(row_pairs):
-            for glyph, tile in row_pairs:
-                units.setdefault(_spectrum_glyph(scenario, glyph), tile)
+    for glyph, tile in _accepted_unit_rows(scenario, table, cpc_units, tiles):
+        units.setdefault(_spectrum_glyph(scenario, glyph), tile)
     loose_best = {
         bitmap: max(counts, key=lambda tile: (counts[tile], -tile))
         for bitmap, counts in loose.items()

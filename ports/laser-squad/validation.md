@@ -397,6 +397,13 @@ past deployment.
 - With the borrowed CPC tiles, all eight derived scenarios (`6AH-71H`)
   reached deployment with their maps drawn in the donor palettes.
 
+- 2026-12-14, Paradise Valley death and Water Dweller fix: the glyph map
+  diff against the previous build changed only `G68` (glyph 114) and `G69`
+  (100-102, 114, 134-137, 139-141), and `verify.py` passed. Still to check
+  in play: a soldier killed in Paradise Valley or The Cyber Hordes leaves a
+  coloured body with no white flash, and a Water Dweller stays the white
+  creature on water in every facing and as it dies.
+
 ## Intro Chaining
 
 On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,

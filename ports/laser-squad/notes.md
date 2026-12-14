@@ -1355,6 +1355,32 @@ its `B71CH` rows; only the reachable rows matter at run time. `verify.py`
 checks that every descriptor of a derived Gxx draws either a donor CPC tile or
 its exact Spectrum conversion.
 
+#### Water Dweller and death frames in Paradise Valley (2026-12-14)
+
+A tester of the November 5 build reported two Paradise Valley faults: a
+dying soldier's body flashed white, and the Water Dweller's sprite switched
+between the white creature, a blue dot, and a magenta diagonal soldier as it
+turned.
+
+- The CPC draws the Water Dweller (unit row 5, glyphs 134-141) in pen 3 on a
+  pen 2 water background. The unit-row check counted every non-zero pen as
+  lit, so the row scored 146 against the identical Spectrum shapes and was
+  rejected. Each facing then took the closest soldier tile: 69 (a blue disc),
+  85, 164 (a magenta soldier), or 138, the only correct one. Shapes are now
+  compared against each pen as the background, and the best one counts.
+- `83A6H` draws a dying unit's last three frames from a 4-byte record per
+  kind at `(B720H)`: attribute, then three glyphs. Paradise Valley's soldiers
+  end on glyph 114 (the body) and its Water Dwellers on 100-102. No
+  descriptor or unit row names them, so they fell to the raw converter, and
+  attribute `47H` drew the body white until the next redraw. The CPC block
+  holds the same table with CPC tile numbers. Frames that would be raw now
+  take that tile when it draws the same sprite within the unit-row limit:
+  the CPC redrew the body (distance 38), and scenario 1's renumbered
+  `139-141` (62-129) stay unpaired. The Cyber Hordes had the same white body.
+
+Only `G68` (glyph 114) and `G69` (100-102, 114, 134-137, 139-141) changed;
+every other Gxx is byte-identical.
+
 ### Intro on the disk (2026-11-05)
 
 At the user's request the disk starts with a new TVC intro, `INTRO.CAS` from
