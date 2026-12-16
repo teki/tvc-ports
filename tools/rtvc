@@ -14,7 +14,7 @@ name = Path(__file__).name
 tool = find_tool(name)
 arguments = absolute_cli_paths(
     sys.argv[1:],
-    path_options={"-d", "--disk", "-t", "--tape", "-i", "--inject"},
-    value_options={"-p", "--port"},
+    path_options={"-d", "--disk", "-t", "--tape", "-i", "--inject", "--root-dir"},
+    value_options={"-p", "--port", "-m", "--machine"},
 )
 exec_tool(name, arguments, cwd=find_runtime_root(tool))

@@ -238,10 +238,15 @@ TVC_SAVE_GAME:
         INC HL
         DJNZ .header_next
 
-        LD BC,49DFH
+        ; VT-DOS reads a block that reaches C000H through the 64K+ page-0 U3
+        ; alias. A plain 64K TVC has no such alias and would save U0 instead,
+        ; so write only up to BFFFH here and the U3 half in chunks below it.
+        LD BC,0C000H-0B621H     ; 09DFH, last byte BFFF
         LD DE,0B621H
         LD A,52H               ; block output
         CALL TVC_END_DOS
+        OR A
+        CALL Z,TVC_SAVE_GAME_U3
 .close:
         PUSH AF
         LD A,54H               ; close output file
@@ -253,6 +258,11 @@ TVC_SAVE_GAME:
         XOR A
         LD (0B15BH),A
         RET
+
+; Writes C000H-FFFFH to the open SAVE.CAS; output A as LOAD_BLOCK. It lives
+; in LSCODE's unreachable tape transport (lasersqd_lscode_5e28_tvc.asm),
+; which asserts this address: the loader prefix has no room for it.
+TVC_SAVE_GAME_U3 EQU 0B15FH
 
 TVC_MAP_GAME_PAYLOAD:
         SET_PAGING 0B0H         ; U0, U1, U2, and U3, including B621H-FFFFH

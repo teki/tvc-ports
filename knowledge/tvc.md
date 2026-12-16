@@ -67,6 +67,12 @@ in the disk ROM). That alias exists on 64K+ machines, which is the VT-DOS
 target. The
 [Laser Squad multi-load implementation](../ports/laser-squad/notes.md#runtime-multi-load-transport)
 keeps each device read at or below `BFFFH` and copies the U3 half itself.
+Block output reads its source through the same alias, so on a plain 64K a
+write that reaches `C000H` saves U0 `0000H-3FFFH` instead of U3. The
+[Laser Squad save fix](../ports/laser-squad/notes.md#plain-64k-save-fix-2026-12-16)
+confirmed this in rtvc on `64k,tvc12,ex0:vtdos12`. It writes the U3 half
+in chunks staged below `C000H`. Test saves on a plain 64K as well as the
+64K+.
 
 A device call returns with interrupts enabled. The firmware IM 1 stub at
 `0038H` then selects SYS in page 3 (`OUT (02H),70H`), and expansion service

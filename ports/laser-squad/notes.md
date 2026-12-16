@@ -346,8 +346,9 @@ matched. The split read was compared the same way at `B1E8H` after loading
 
 The original `B15CH` interface remains the boundary for menu save and load.
 `B15CH` now jumps to loader-resident `TVC_SAVELOAD`, which keeps the original
-mode in `A` and block ID in `B`. Mode 0 still writes the live `49DFH` bytes at
-`B621H-FFFFH` in one block output, so that save does cross `C000H`. Mode 1
+mode in `A` and block ID in `B`. Mode 0 writes the live `49DFH` bytes at
+`B621H-FFFFH`: `B621H-BFFFH` in one block output, then the U3 half in four
+`1000H` chunks (see the 2026-12-16 save fix below). Mode 1
 with ID `67H` reads that same file back through the split loader. Other mode-1 IDs keep that block ID in `A` and enter
 `TVC_MULTILOAD`, which selects the scenario file from it. The file has the
 normal 144-byte CAS outer container and 16-byte data-file application header.
@@ -402,6 +403,71 @@ that possibility open when designing the runtime loader.
 For now, disk packaging reduces the problem: each converted code or data block
 can become a named DSK file, and the runtime loader shim can map original
 multiload block IDs to filenames.
+
+#### Plain 64K save fix (2026-12-16)
+
+A user on WinTVC reported that a Saboteurs save froze when loaded. Until
+then the save wrote `B621H-FFFFH` in one VT-DOS block output. VT-DOS reads
+the part from `C000H` through the page-0 U3 alias (`OUT (02H),F8H`), which
+only the 64K+ has; on a plain 64K, page 0 stays U0. In rtvc
+(`--machine 64k,tvc12,ex0:vtdos12`) 16,183 of the 16,384 saved U3 bytes
+equalled U0 `0000H-3FFFH`, and a reload stopped at the redrawn scenario
+menu around `74EDH`. Every earlier save test had run on the 64K+
+`boot12dos` snapshot.
+
+`TVC_SAVE_GAME` now writes only `B621H-BFFFH` itself and calls
+`TVC_SAVE_GAME_U3` at `B15FH`, in LSCODE's Spectrum tape transport, which
+has been unreachable since `B15CH` jumps to `TVC_SAVELOAD`. The loader
+prefix had 6 free bytes and the support image 42, too few for the 45-byte
+routine; an `ASSERT` keeps the code below the `B1A5H` `OUT (FEH)` that
+`verify.py` checks. For each `1000H` chunk it swaps the U3 bytes with the
+native tiles at `2880H`, writes the chunk from there, and swaps back, so no
+`Gxx` reload is needed. The file format is unchanged; saves made on a 64K+
+before the fix still load.
+
+Checked in rtvc on both machines, with Saboteurs at the between-turns
+option menu: right after the save, U3, U2 `B621H-BFFFH` and U0
+`2880H-387FH` were unchanged; after Load Game and scenario 4, U3 equalled
+the pre-save bytes exactly, and play continued to the tactical map.
+
+#### Fan scenarios that freeze at high levels (2026-12-16)
+
+The same report had Dead City freezing in 1-player mode, level 4, after the
+last unit was deployed. This is in the fan data, not the port, and would
+freeze the original Spectrum too. `A2B3H` uses the `B670H` mask table to
+enable the computer's units for the chosen level. `A2EEH` then places each
+of them at random in its `IX+1DH`-`IX+20H` area and retries until the square
+is free and passable for the unit (`B726H` terrain table, `FFH` blocks it).
+Some areas are one square, so the retry never ends when that square is
+blocked. Checking every unit of all thirteen scenarios found two:
+
+| Scenario | Unit | Area | Square | Levels |
+| --- | --- | --- | --- | --- |
+| Dead City (`6CH`) | `97H`, type 1 | row 26, column 36 | wall tile `03H` (floor `01H`/`6DH` on either side) | 1-player 3 and 4 |
+| The Assassins 2 (`6FH`) | `98H`, type 1 | row 22, column 46 | wall tile `22H` | 1-player 4 |
+
+The Assassins 2 keeps the original Assassins' area for unit `98H` (floor
+`0FH` there), but its new map puts a wall on that square. The fan
+engine's only differences are its menu text and a TR-DOS loader in place of
+tape save/load, so the scenario data matches the published snapshots.
+
+With the user's approval, `build.py` (`FAN_SPAWN_FIXES`) moves both start
+squares one column right, onto floor in the same row: Dead City `97H` to
+column 37 (tile `01H`) and The Assassins 2 `98H` to column 47 (tile `21H`).
+Neither square is another one-square start area or a 1-player deployment
+tile. Each is a one-byte change to the unit's `IX+1FH`; the build checks
+the original area bytes, and `verify.py` checks that only those bytes
+differ from the snapshots.
+
+#### Floppy LED (2026-12-16)
+
+The user also saw the drive LED stay on through play. VT-DOS switches the
+drive off later, from its HBF interrupt service: the driver at `CB49H`
+(ROM page 2), called with `A=0` and `B=0`, writes `00H` to the drive
+register at slot base + 4 and clears its `DFFBH` copy. Laser Squad runs
+with interrupts disabled, so that service never runs after the last load.
+rtvc did not show the drive-register writes in a load trace, so the LED
+cannot be checked there yet. Not changed.
 
 ### TAP conversion
 
@@ -1120,9 +1186,10 @@ sounds are about 10.7% lower (roughly two semitones) and 12% longer than on a
 These are not known blockers for the confirmed playable path. They record
 branches or fidelity work that have not been exhaustively validated:
 
-- Play each expansion beyond deployment. All ten load byte-exact and reach
-  the player prompt, and four were driven to a drawn deployment map; none has
-  been played through a turn or to victory.
+- Play each expansion beyond deployment. All ten load as built (byte-exact
+  apart from the two `FAN_SPAWN_FIXES` bytes) and reach the player prompt,
+  and four were driven to a drawn deployment map; none has been played
+  through a turn or to victory.
 - Decide whether to support fan scenarios 8-14, which need their modified
   Russian engine (see Expansion scenarios).
 - TODO: draw CPC-style tiles for the glyphs that `derive_cpc_scenario`
@@ -1133,6 +1200,7 @@ branches or fidelity work that have not been exhaustively validated:
   also still Spectrum-coloured. They would be added as overrides keyed by the
   Spectrum bitmap.
 - Port `B15CH` verify mode 2 used by saved-game handling.
+- Switch the drive off after the game's loads and saves (floppy LED).
 - Investigate TVC cassette copy-protection behavior: a normal `SAVE` program
   file has a 16-byte internal header, but multiload machine-code blocks may use
   lower-level ROM cassette block reads or non-standard block metadata.

@@ -410,6 +410,34 @@ past deployment.
   Assassins 2 and Hostile Takeover has no white flash, and the kind 2 unit
   of The Assassins dies in sparks.
 
+## Homebrew Scenarios and Plain 64K Saves (2026-12-16)
+
+Headless rtvc runs drove the game with debugger keys. For deployment the
+probe set the cursor (`5CFCH` window origin, `5D11H` offset) onto a square
+that `A370H` accepts, then pressed fire. In headless mode rtvc writes
+nothing back to the `.dsk` file, so a save has to be loaded in the same run.
+
+- Dead City, 1 player, level 4: once the last unit was deployed, the game
+  looped in `A2EEH`/`80B1H` placing computer unit `97H` on a wall
+  (see notes). A static check of every unit area in all thirteen scenarios
+  found that unit and The Assassins 2 unit `98H` at level 4, nothing else.
+  After `build.py` moved both start squares one column right
+  (`FAN_SPAWN_FIXES`), the static check found no blocked area, and Dead
+  City and The Assassins 2, 1 player, level 4, deployed every unit and
+  reached the between-turns option menu, with `97H` and `98H` on their new
+  squares.
+- Saboteurs, 1 player, level 1, deployed to the between-turns option menu,
+  saved with `1`, then `2` and scenario `4`. Before the fix, on
+  `64k,tvc12,ex0:vtdos12` the reload froze at the redrawn scenario menu
+  and U3 held U0 bytes. After it, on that machine and on the 64K+
+  `boot12dos` snapshot, the save left U3, U2 and the `2880H` tiles
+  unchanged, the reload restored U3 exactly, and fire continued through the
+  turn screen to the tactical map.
+- `uv run verify.py` passed with the new `LOADER.CAS` and `LS2.CAS` hashes.
+
+Still to check by hand: a save made on a 64K or in WinTVC loads in a later
+session.
+
 ## Intro Chaining
 
 On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,

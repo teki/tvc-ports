@@ -37,13 +37,13 @@ from rtvc import parse_rtvc_toml, run_tool
 
 
 EXPECTED_PATCHED_CAS = {
-    "LOADER.CAS": ("lasersqd_loader.cas", "5abcf718a52d7c96604eb21542301f250c36f6c6c319f1b30f3e9e50d2acf7ea"),
+    "LOADER.CAS": ("lasersqd_loader.cas", "954e6da14f99c7971f71db419d4d973d8b7a15f25d912a060b8142cb52b26558"),
     "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "2f3166800b6d5028d19a368a7addcb61ea636abaa6f426cd457f3a9f02a196ee"),
-    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "12345a0219074c0f0c0055daf74c577f0b9f2060ef4f2effc3dd84e88106bce7"),
+    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "cdce94b5a6510e4687fc69aeed7dd438d69035ede26fe27307be291c114809b0"),
 }
 
 EXPECTED_PATCHED_SIZES = {
-    "LOADER.CAS": 3988,
+    "LOADER.CAS": 3992,
     "LS1.CAS": 18016,
     "LS2.CAS": 22665,
 }
@@ -247,7 +247,11 @@ def scenario_sources():
     }
     for scenario_id, _title, snapshot in laser_build.fan_snapshots():
         payload = read_z80_memory(snapshot)[0xB621:]
-        sources[scenario_id] = (payload, snapshot.name)
+        fixed = laser_build.fix_fan_spawns(scenario_id, payload)
+        changed = sum(a != b for a, b in zip(payload, fixed))
+        if changed != len(laser_build.FAN_SPAWN_FIXES.get(scenario_id, ())):
+            raise ValueError(f"{snapshot.name} spawn fixes changed {changed} bytes")
+        sources[scenario_id] = (fixed, snapshot.name)
     return sources
 
 

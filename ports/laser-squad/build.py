@@ -84,8 +84,31 @@ def scenario_payloads():
         scenarios[scenario_id] = (read_tap_block_data(source_tap, block_index), cpc)
     for scenario_id, _title, snapshot in fan_snapshots():
         memory = read_z80_memory(snapshot)
-        scenarios[scenario_id] = (memory[SCENARIO_PAYLOAD_ADDR:], None)
+        payload = fix_fan_spawns(scenario_id, memory[SCENARIO_PAYLOAD_ADDR:])
+        scenarios[scenario_id] = (payload, None)
     return scenarios
+
+
+# Fan scenario fixes, with the user's approval (notes.md, "Fan scenarios that
+# freeze at high levels"). These units have a one-square start area on a wall,
+# so A2EEH retries forever placing them; the original Spectrum freezes too.
+# Scenario ID: [(unit, row, old column, new column)]; the new square is the
+# nearest floor in the same row.
+FAN_SPAWN_FIXES = {
+    0x6C: [(0x97, 26, 36, 37)],  # Dead City, 1-player levels 3 and 4
+    0x6F: [(0x98, 22, 46, 47)],  # The Assassins 2, 1-player level 4
+}
+
+
+def fix_fan_spawns(scenario_id, payload):
+    """Return the fan payload with FAN_SPAWN_FIXES applied, checking each."""
+    payload = bytearray(payload)
+    for unit, row, old_column, new_column in FAN_SPAWN_FIXES.get(scenario_id, ()):
+        area = 0xD39F + (unit - 0x8C) * 0x28 + 0x1D - SCENARIO_PAYLOAD_ADDR
+        if tuple(payload[area:area + 4]) != (row, 1, old_column, 1):
+            raise ValueError(f"{scenario_id:02X}H unit {unit:02X}H area changed")
+        payload[area + 2] = new_column
+    return bytes(payload)
 
 
 def assemble(source, output, *options):

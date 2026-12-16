@@ -100,6 +100,44 @@ TVC_SPEAKER_ON  EQU 0BDH
         ORG 0B15CH
         JP TVC_SAVELOAD      ; preserve menu selector, replace tape transport
 
+        ; The Spectrum tape transport after that jump (B15FH-B1C1H) is
+        ; unreachable. TVC_SAVE_GAME calls this to write the U3 half of the
+        ; save: VT-DOS cannot write from C000H-FFFFH on a plain 64K TVC.
+        ; Swap each 1000H-byte chunk with the 2880H native tiles, write it
+        ; from there, and swap back, so neither copy changes.
+TVC_SAVE_GAME_U3_CODE:
+        ASSERT TVC_SAVE_GAME_U3_CODE = TVC_SAVE_GAME_U3, "loader EQU must match"
+        LD HL,0C000H
+.chunk:
+        PUSH HL
+        CALL .swap
+        LD B,10H             ; .swap leaves BC=0000H and DE=3880H
+        LD D,TVC_LARGE_NATIVE_LOW_RUN >> 8
+        LD A,52H             ; block output
+        CALL TVC_END_DOS
+        POP HL
+        PUSH AF
+        CALL .swap           ; restores both, HL to the next chunk
+        POP AF
+        OR A
+        RET NZ
+        LD A,H               ; 00H after FFFFH
+        OR A
+        JR NZ,.chunk
+        RET
+.swap:
+        LD DE,TVC_LARGE_NATIVE_LOW_RUN
+        LD BC,1000H
+.swap_next:
+        LD A,(DE)
+        LDI
+        DEC HL
+        LD (HL),A
+        INC HL
+        JP PE,.swap_next
+        RET
+        ASSERT $ <= 0B1A5H, "keep the unreachable OUT (FEH) checked by verify.py"
+
         ORG 0B1F7H
         CALL TVC_MOVEMENT_SCREEN_CLEAR ; hidden-movement phase palette
 
