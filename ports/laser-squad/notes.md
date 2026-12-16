@@ -462,12 +462,25 @@ differ from the snapshots.
 #### Floppy LED (2026-12-16)
 
 The user also saw the drive LED stay on through play. VT-DOS switches the
-drive off later, from its HBF interrupt service: the driver at `CB49H`
-(ROM page 2), called with `A=0` and `B=0`, writes `00H` to the drive
-register at slot base + 4 and clears its `DFFBH` copy. Laser Squad runs
-with interrupts disabled, so that service never runs after the last load.
-rtvc did not show the drive-register writes in a load trace, so the LED
-cannot be checked there yet. Not changed.
+drive off later, from its HBF interrupt service. Each driver call sets the
+motor timer at `D036H` to `6EH`. The service counts it down, calls the
+page 2 driver at `CB49H` with `A=0` and `B=0`, and clears `D036H`. That
+writes `00H` to the drive register at slot base + 4 and clears its `DFFBH`
+and `D02CH` copies. Laser Squad runs with interrupts disabled, so that
+service never ran after the game's last load or save.
+
+`TVC_END_DOS_DRIVE_OFF` now makes the same call right after each close:
+the two scenario-file loads (`TVC_LOAD_PAYLOAD`, `LOAD_NATIVE_GRAPHICS`)
+and the save. It lives in LSCODE's unreachable tape transport after
+`TVC_SAVE_GAME_U3` (`B18CH-B1A4H`). It maps page 3 to the card (`F0H`),
+calls `DB2EH` (VT-DOS's far call) with `DW 0EB49H`, clears `D036H`, and
+restores `B0H`. The drive goes off at once rather than 2.2 s later. The
+bootstrap's `LOAD_BLOCK` reads are left alone: the scenario menu loads
+straight after them. The call assumes port `03H` still selects the HBF
+card's slot after the DOS call, as the interrupt service does.
+
+rtvc does not model the drive motor or LED. A breakpoint trace showed the
+call write `00H` to port `14H`, with `DFFBH` going from `C1H` to `00H`.
 
 ### TAP conversion
 
@@ -1200,7 +1213,8 @@ branches or fidelity work that have not been exhaustively validated:
   also still Spectrum-coloured. They would be added as overrides keyed by the
   Spectrum bitmap.
 - Port `B15CH` verify mode 2 used by saved-game handling.
-- Switch the drive off after the game's loads and saves (floppy LED).
+- Check on real hardware or WinTVC that the drive LED goes off after
+  each load and save (rtvc does not model it).
 - Investigate TVC cassette copy-protection behavior: a normal `SAVE` program
   file has a 16-byte internal header, but multiload machine-code blocks may use
   lower-level ROM cassette block reads or non-standard block metadata.

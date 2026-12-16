@@ -82,6 +82,22 @@ those ROM entries and returns to its caller after a command. A program whose
 play code lives in U3 should disable interrupts and select U3 again before
 the instruction after the device call.
 
+VT-DOS 1.2 also switches the drive off from that interrupt service. Each
+driver call sets the motor timer at `D036H` (HBF private RAM) to `6EH`,
+about 2.2 s of interrupts. At zero, the service calls the page 2 driver at
+`CB49H` with `A=0` and `B=0`. That writes `00H` to the drive register
+(slot base + 4), clears its `DFFBH` copy and the selected-drive byte at
+`D02CH`, and then the service clears `D036H`. A program that keeps
+interrupts disabled after its last disk access leaves the drive motor and
+LED on. It can make the same call itself, with page 3 on the card
+(`OUT (02H),F0H` from a `B0H` mapping): `XOR A`, `LD B,A`,
+`CALL 0DB2EH`, `DW 0EB49H` (the HBF far call: ROM page 2, `CB49H`), then
+`XOR A`, `LD (0D036H),A`. Laser Squad does this after each close; see its
+[floppy LED notes](../ports/laser-squad/notes.md#floppy-led-2026-12-16).
+This was checked in rtvc with VT-DOS 1.2 in slot 0. It relies on page 3
+selecting the HBF card, which assumes port `03H` still selects the card's
+slot after the DOS call.
+
 ## Interrupt Integration
 
 Calling inherited firmware interrupt handling from a port can consume

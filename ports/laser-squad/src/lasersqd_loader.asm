@@ -170,7 +170,7 @@ LOAD_NATIVE_GRAPHICS:
 
 .close:
         PUSH AF
-        DOS_CALL 04H,TVC_END_DOS
+        DOS_CALL 04H,TVC_END_DOS_DRIVE_OFF
         POP AF
         OR A
         RET
@@ -250,7 +250,7 @@ TVC_SAVE_GAME:
 .close:
         PUSH AF
         LD A,54H               ; close output file
-        CALL TVC_END_DOS
+        CALL TVC_END_DOS_DRIVE_OFF
         LD C,A
         POP AF
         OR C
@@ -263,6 +263,10 @@ TVC_SAVE_GAME:
 ; in LSCODE's unreachable tape transport (lasersqd_lscode_5e28_tvc.asm),
 ; which asserts this address: the loader prefix has no room for it.
 TVC_SAVE_GAME_U3 EQU 0B15FH
+
+; TVC_END_DOS, then switch the drive off as VT-DOS's own interrupt timer
+; would; preserves AF. Also in LSCODE's unreachable tape transport.
+TVC_END_DOS_DRIVE_OFF EQU 0B18CH
 
 TVC_MAP_GAME_PAYLOAD:
         SET_PAGING 0B0H         ; U0, U1, U2, and U3, including B621H-FFFFH
@@ -1434,7 +1438,7 @@ TVC_LOAD_PAYLOAD:
 
 .close:
         PUSH AF
-        DOS_CALL 04H,TVC_END_DOS
+        DOS_CALL 04H,TVC_END_DOS_DRIVE_OFF
         POP AF
         OR A
         RET

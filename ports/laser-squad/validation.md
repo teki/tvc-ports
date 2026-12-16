@@ -433,6 +433,15 @@ nothing back to the `.dsk` file, so a save has to be loaded in the same run.
   `boot12dos` snapshot, the save left U3, U2 and the `2880H` tiles
   unchanged, the reload restored U3 exactly, and fire continued through the
   turn screen to the tactical map.
+- Floppy LED: rtvc does not model the drive motor or LED, so breakpoints
+  checked the call that `TVC_END_DOS_DRIVE_OFF` makes. After the EXP.CAS load
+  and after a save, `CB49H` wrote `00H` to port `14H`, and VT-DOS's state
+  went from `DFFBH`=`C1H`, `D02CH`=`41H` to `00H`, with `D036H` cleared.
+  From fresh boots of the new disk on `64k,tvc12,ex0:vtdos12` and on the
+  64K+ `boot12dos` snapshot: menu, EXP, Saboteurs load, deploy, save,
+  reload, and the tactical map all worked, each disk access starting with
+  the drive off. Still to check on real hardware or in WinTVC: the LED
+  going off.
 - `uv run verify.py` passed with the new `LOADER.CAS` and `LS2.CAS` hashes.
 
 Still to check by hand: a save made on a 64K or in WinTVC loads in a later

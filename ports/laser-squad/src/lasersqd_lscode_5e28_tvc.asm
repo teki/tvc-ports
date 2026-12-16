@@ -136,6 +136,28 @@ TVC_SAVE_GAME_U3_CODE:
         INC HL
         JP PE,.swap_next
         RET
+
+        ; Each VT-DOS driver call sets the motor timer at D036H to 6EH, and the
+        ; HBF interrupt service counts it down and then calls the page 2
+        ; driver at CB49H with A=0, B=0: drive register 00H, DFFBH and the
+        ; selected-drive copy cleared. Laser Squad keeps interrupts disabled,
+        ; so after each close do that here, with page 3 on the card.
+TVC_END_DOS_DRIVE_OFF_CODE:
+        ASSERT TVC_END_DOS_DRIVE_OFF_CODE = TVC_END_DOS_DRIVE_OFF, "loader EQU must match"
+        CALL TVC_END_DOS
+        PUSH AF
+        LD A,0F0H            ; B0H with page 3 = EXT (HBF ROM and RAM)
+        OUT (02H),A
+        XOR A
+        LD B,A
+        CALL 0DB2EH          ; HBF far call: ROM page 2, CB49H
+        DW 0EB49H
+        XOR A                ; CB49H rearms the timer; the interrupt
+        LD (0D036H),A        ; service clears it after this call too
+        LD A,0B0H            ; TVC_END_DOS paging, still in (0003H)
+        OUT (02H),A
+        POP AF
+        RET
         ASSERT $ <= 0B1A5H, "keep the unreachable OUT (FEH) checked by verify.py"
 
         ORG 0B1F7H
