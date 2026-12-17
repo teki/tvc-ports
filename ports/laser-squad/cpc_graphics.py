@@ -19,6 +19,7 @@ from graphics import (
     LARGE_SOURCE_ADDR,
     SCENARIO_ADDR,
     SLOT_PATTERNS,
+    colorize_native,
     convert_large_glyph,
 )
 
@@ -41,6 +42,11 @@ TEMP_COLUMN_RUN = 0x5600    # E65FH descriptor -> tile, or USE_GLYPH
 GLYPH_MAP_RUN = 0x5700      # live Spectrum glyph -> tile, or RAW_GLYPH
 USE_GLYPH = 0xFE
 RAW_GLYPH = 0xFF
+# A temp-column value for a unit descriptor: as USE_GLYPH, but the drawn tile
+# has pens 1 and 3 swapped (TVC_COPY_LARGE_SWAPPED). A derived scenario uses
+# it for a unit kind whose CPC sprites are all another kind's, where only the
+# Spectrum attribute told the two sides apart.
+USE_GLYPH_SWAP = 0xFD
 
 # CPC scenario blocks are Spectrum-style turbo blocks: flag, data, XOR
 # checksum. The custom loader stores bytes downward from the end address, so
@@ -286,6 +292,53 @@ def _unit_table(scenario: bytes) -> bytes:
     rows = scenario[rows_addr - SCENARIO_ADDR:glyphs_addr - SCENARIO_ADDR]
     start = glyphs_addr - SCENARIO_ADDR
     return scenario[start:start + (max(rows) + 1) * 8]
+
+
+# The 20 unit records at D39FH (A2B3H numbers them 8CH-9FH, like their
+# E65FH descriptors). Byte 0 selects the unit's 32-entry block of B71CH rows,
+# rotated right three times (6D10H).
+UNIT_RECORD_ADDR = 0xD39F
+UNIT_RECORD_SIZE = 0x28
+
+
+def _unit_kinds(scenario: bytes) -> dict[int, tuple[set[int], list[int], list[int]]]:
+    """Return {kind: (attributes, unit descriptors, reachable glyphs)}.
+
+    A unit's glyphs come from the B71CH rows of its kind, one per in-use
+    object type (6D10H). Rows past the end of a fan scenario's row table hold
+    other data; a row counts only when all eight glyphs are drawable.
+    """
+    def byte(address: int) -> int:
+        return scenario[address - SCENARIO_ADDR]
+
+    def word(address: int) -> int:
+        return byte(address) | byte(address + 1) << 8
+
+    rows_addr, glyphs_addr = word(UNIT_ROWS_POINTER), word(UNIT_GLYPHS_POINTER)
+    kinds: dict[int, tuple[set[int], list[int], list[int]]] = {}
+    for index, descriptor in enumerate(UNIT_DESCRIPTORS):
+        kind = byte(UNIT_RECORD_ADDR + index * UNIT_RECORD_SIZE)
+        attributes, descriptors, glyphs = kinds.setdefault(kind, (set(), [], []))
+        attributes.add(byte(TEMP_DESCRIPTOR_ADDR + 2 * descriptor))
+        descriptors.append(descriptor)
+        if len(descriptors) > 1:
+            continue
+        base = ((kind >> 3) | (kind << 5)) & 0xFF
+        for offset in range(32):
+            row = byte(rows_addr + base + offset)
+            row_glyphs = [byte(glyphs_addr + row * 8 + facing) for facing in range(8)]
+            if all(0 < glyph < LARGE_GLYPH_COUNT for glyph in row_glyphs):
+                glyphs.extend(glyph for glyph in row_glyphs if glyph not in glyphs)
+    return dict(sorted(kinds.items()))
+
+
+def _tile_pens(tile: bytes) -> list[int]:
+    """Return the pixel count of each pen 0-3 in a native tile."""
+    counts = [0, 0, 0, 0]
+    for value in tile:
+        for bit in range(4):
+            counts[(value >> (7 - bit) & 1) | (value >> (3 - bit) & 1) << 1] += 1
+    return counts
 
 
 def _cpc_unit_table(cpc: bytes, table: bytes) -> bytes:
@@ -539,8 +592,23 @@ def cpc_tile_set(
             else value
             for glyph, value in enumerate(glyph_map)
         )
+        # A kind whose CPC sprites are all an earlier kind's, with another
+        # Spectrum attribute, would look the same as that kind: in The Melter
+        # Squad the player's cyan kind 3 shares the yellow kind 0 enemy's
+        # red and white sprites. Draw it with pens 1 and 3 swapped (white
+        # body, red trim).
+        swapped: set[int] = set()
+        kind_tiles: list[tuple[set[int], set[int]]] = []
+        for attributes, descriptors, glyphs in _unit_kinds(scenario).values():
+            drawn = {glyph_map[glyph] for glyph in glyphs
+                     if 0 < glyph_map[glyph] < MAX_TILES}
+            if drawn and any(drawn <= earlier and attributes != earlier_attributes
+                             for earlier_attributes, earlier in kind_tiles):
+                swapped.update(descriptors)
+            kind_tiles.append((attributes, drawn))
         temp_cpc = bytes(
-            USE_GLYPH if index in UNIT_DESCRIPTORS else tile
+            (USE_GLYPH_SWAP if index in swapped else USE_GLYPH)
+            if index in UNIT_DESCRIPTORS else tile
             for index, tile in enumerate(temp_cpc)
         )
     # Entries past the CPC table (scenario 2's 171) follow the glyph map. In
@@ -550,7 +618,8 @@ def cpc_tile_set(
         USE_GLYPH if tile >= MAX_TILES else tile for tile in map_column
     )
     temp_column = bytes(
-        USE_GLYPH if tile >= MAX_TILES or glyph_map[glyph] == tile else tile
+        tile if tile == USE_GLYPH_SWAP
+        else USE_GLYPH if tile >= MAX_TILES or glyph_map[glyph] == tile else tile
         for glyph, tile in zip(temp_glyphs, temp_cpc)
     )
     return tiles, map_column, temp_column, glyph_map
@@ -721,6 +790,47 @@ def derive_cpc_scenario(
     def resolve(tile) -> int:
         return slots[tile[0]] if isinstance(tile, tuple) else tile
 
+    # A unit kind drawn with donor CPC sprites can have sprites the donor
+    # lacks, such as The Melter Squad's armed kind 2. The raw converter would
+    # draw those in the unit's Spectrum attribute (white there), unlike the
+    # kind's other sprites. Convert them in the kind's main CPC pen into free
+    # slots instead; without a free slot, take the kind's closest CPC sprite.
+    def donor_tile(tile: int) -> bytes:
+        start = CPC_TILE_ADDR - CPC_SCENARIO_ADDR + tile * TILE_SIZE
+        return donor_cpc[start:start + TILE_SIZE]
+
+    table = _unit_table(scenario)
+    units = bytearray(units)
+    unit_slots: dict[bytes, int] = {}
+    for _attributes, _unit_descriptors, glyphs in _unit_kinds(scenario).values():
+        tiled = {
+            glyph: unit_tiles[_spectrum_glyph(scenario, glyph)] for glyph in glyphs
+            if _spectrum_glyph(scenario, glyph) in unit_tiles
+        }
+        missing = [glyph for glyph in glyphs if glyph not in tiled
+                   and any(_spectrum_glyph(scenario, glyph))]
+        if not tiled or not missing:
+            continue
+        pens = [sum(_tile_pens(donor_tile(tile))[pen] for tile in set(tiled.values()))
+                for pen in range(4)]
+        pen = max(range(1, 4), key=lambda slot: pens[slot])
+        for glyph in missing:
+            bitmap = _spectrum_glyph(scenario, glyph)
+            tile = colorize_native(convert_large_glyph(bitmap), pen)
+            if tile in unit_slots:
+                slot = unit_slots[tile]
+            elif free:
+                slot = unit_slots[tile] = free.pop(0)
+            else:
+                mask = _spectrum_mask(bitmap)
+                slot = min(set(tiled.values()), key=lambda candidate: (
+                    _shape_distance(mask, _background_masks(donor_tile(candidate))),
+                    candidate))
+            for index, value in enumerate(table):
+                if value == glyph:
+                    units[index] = slot
+    units = bytes(units)
+
     block = bytearray(donor_cpc)
 
     def put(address: int, data: bytes):
@@ -729,9 +839,9 @@ def derive_cpc_scenario(
 
     put(CPC_MAP_COLUMN_ADDR, bytes(resolve(tile) for tile in map_column))
     put(CPC_TEMP_COLUMN_ADDR, bytes(resolve(tile) for tile in temp_column))
-    for tile, slot in slots.items():
+    for tile, slot in {**slots, **unit_slots}.items():
         put(CPC_TILE_ADDR + slot * TILE_SIZE, tile)
-    return bytes(block), units, frames, donor_id, len(slots)
+    return bytes(block), units, frames, donor_id, len(slots) + len(unit_slots)
 
 
 def spectrum_tile_set(scenario: bytes) -> tuple[list[bytes], bytes, bytes, bytes]:

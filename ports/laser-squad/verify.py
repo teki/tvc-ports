@@ -37,13 +37,13 @@ from rtvc import parse_rtvc_toml, run_tool
 
 
 EXPECTED_PATCHED_CAS = {
-    "LOADER.CAS": ("lasersqd_loader.cas", "7a4303c6ba2fdae45e9a2a1de02d30b043e756177d94dc2418474800ffb77f8f"),
+    "LOADER.CAS": ("lasersqd_loader.cas", "9a5fb924f40369b38a77d69681df1342db9db7dfb331b5ac0bc01124efaf7cdd"),
     "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "2f3166800b6d5028d19a368a7addcb61ea636abaa6f426cd457f3a9f02a196ee"),
-    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "4c9c1978eee12f6e48ee544aa5762c43e560dbd0c572cbffda78e3f82bcfd606"),
+    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "69912f03dde7a0d39a9f7557873e3ff0e3957804f96f6071d18a7491ea9bf6a8"),
 }
 
 EXPECTED_PATCHED_SIZES = {
-    "LOADER.CAS": 3992,
+    "LOADER.CAS": 4037,
     "LS1.CAS": 18016,
     "LS2.CAS": 22665,
 }
@@ -78,6 +78,9 @@ EXPECTED_SCENARIO_PALETTES = {
 # scenario 1's sliding door closes from 95 to 44, drawn as the closed double
 # door (tile 43) like its twin 104.
 EXPECTED_DOOR_TILES = {"G64": {0x2C: 43}}
+# Unit descriptors drawn with pens 1 and 3 swapped (FDH): The Melter Squad's
+# player kind 3 shares the kind 0 enemy's CPC sprites.
+EXPECTED_SWAPPED_UNITS = {"G6E": {0x8E, 0x8F, 0x90, 0x99, 0x9A, 0x9B, 0x9C, 0x9D, 0x9E}}
 EXPECTED_INK_PALETTE_MAPS = bytes((0, 2, 1, 1, 2, 2, 3, 3) * 7)
 REFERENCE_SLOT_BYTES = (0x00, 0xF0, 0x0F, 0xFF)
 
@@ -179,11 +182,14 @@ def check_native_graphics(block_name, scenario, cpc, payload, derived=None):
 
     door_column = bytearray(cpc_bytes(0x93FF, 160))
     if derived:
+        swapped = EXPECTED_SWAPPED_UNITS.get(block_name, set())
         for descriptor in range(0x8C, 0xA0):
-            if temp_column[descriptor] != 0xFE:
+            expected = 0xFD if descriptor in swapped else 0xFE
+            if temp_column[descriptor] != expected:
                 raise ValueError(
                     f"{block_name}.CAS unit E65FH {descriptor:02X}H is not live"
                 )
+            temp_column = temp_column[:descriptor] + b"\xfe" + temp_column[descriptor + 1:]
             door_column[descriptor] = 0xFE
     for descriptor, door_tile in EXPECTED_DOOR_TILES.get(block_name, {}).items():
         if door_column[descriptor] != 0:

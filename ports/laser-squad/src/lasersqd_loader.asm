@@ -1253,8 +1253,10 @@ TVC_RECOLOR_ATTRIBUTE_CELL:
 ; must already be mapped. The Gxx file supplies three lookup pages: E79FH
 ; descriptor -> tile, E65FH descriptor -> tile, and Spectrum glyph -> tile.
 ; A descriptor column value of FEH defers to the live glyph (E65FH unit
-; sprites rewritten by 6D10H); a glyph map value of FFH, or any other
-; descriptor table, uses the raw Spectrum converter.
+; sprites rewritten by 6D10H), and FDH does the same with pens 1 and 3
+; swapped (a derived scenario's unit kind that shares another kind's CPC
+; sprites); a glyph map value of FFH, or any other descriptor table, uses
+; the raw Spectrum converter.
 TVC_DRAW_LARGE_LOOKUP_MAPPED:
         LD B,A
         LD L,A
@@ -1279,8 +1281,10 @@ TVC_DRAW_LARGE_LOOKUP_MAPPED:
 .column:
         LD L,B
         LD A,(HL)
-        CP 0FEH
+        CP 0FDH
         JR C,TVC_DRAW_LARGE_TILE
+        JR NZ,TVC_DRAW_LARGE_GLYPH_MAPPED
+        LD (TVC_PEN_SWAP),A     ; nonzero: swap this draw's pens 1 and 3
 ; Input C = Spectrum glyph and (5D00H) = attribute; VID0 mapped.
 TVC_DRAW_LARGE_GLYPH_MAPPED:
         LD H,TVC_GLYPH_MAP_PAGE
@@ -1331,6 +1335,9 @@ TVC_DRAW_LARGE_SOURCE_MAPPED:
         LD (BC),A
         EX DE,HL
         POP HL
+        LD A,(TVC_PEN_SWAP)
+        OR A
+        JP NZ,TVC_COPY_LARGE_SWAPPED
 
 ; Copy one scanline-ordered 16x16 tile. HL is 64 contiguous source bytes and
 ; DE is the first VID0 byte. Keep this hot loop in U0: opcode fetches from
@@ -1366,6 +1373,8 @@ TVC_TEMP_LARGE_LOADED:
         DB 00H                  ; its value saved across a temporary screen
 TVC_RAW_LARGE_GLYPH:
         DB 00H                  ; glyph TVC_CONVERT_RAW_LARGE_MAPPED converts
+TVC_PEN_SWAP:
+        DB 00H                  ; nonzero: the next tile copy swaps pens 1 and 3
 TVC_LARGE_CONVERT_DEST:
         DW 0000H                ; TVC_CONVERT_LARGE_SOURCE destination
 TVC_NATIVE_ROW:
@@ -1476,6 +1485,39 @@ TVC_SUPPORT_SIZE EQU TVC_SUPPORT_RUN_END-TVC_SUPPORT_RUN
 ; support space. It runs only while VID0 is mapped into page 2.
 TVC_HIDDEN_CODE_IMAGE:
         PHASE TVC_HIDDEN_CODE_RUN
+
+; TVC_COPY_LARGE_SCANLINES with pens 1 and 3 swapped, for a unit drawn
+; through a FDH descriptor column entry; clears TVC_PEN_SWAP. A pen-1 pixel
+; has only its high-nibble bit set (F0H pattern) and pen 3 both, so toggle
+; the low-nibble bit wherever the high one is set. Runs from VID0, but only
+; for those units.
+TVC_COPY_LARGE_SWAPPED:
+        XOR A
+        LD (TVC_PEN_SWAP),A
+        LD B,10H
+.row:
+        LD C,04H
+.byte:
+        LD A,(HL)
+        RLCA
+        RLCA
+        RLCA
+        RLCA
+        AND 0FH
+        XOR (HL)
+        LD (DE),A
+        INC HL
+        INC E                   ; a 4-byte cell never crosses a 64-byte line
+        DEC C
+        JR NZ,.byte
+        LD A,E
+        ADD A,3CH
+        LD E,A
+        JR NC,.next
+        INC D
+.next:
+        DJNZ .row
+        RET
 
 ; Convert one original Spectrum glyph to the 64-byte U0 scratch buffer using
 ; its current attribute. This is only for non-map callers and temporary

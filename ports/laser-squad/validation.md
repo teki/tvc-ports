@@ -447,6 +447,21 @@ nothing back to the `.dsk` file, so a save has to be loaded in the same run.
 Still to check by hand: a save made on a 64K or in WinTVC loads in a later
 session.
 
+## Unit Colours in Borrowed-tile Scenarios (2026-12-17)
+
+- The Melter Squad, 1 player, level 1, deployed, then NEXT UNIT: the
+  player's kind 3 units drew white with red trim; enemy kind 0 units placed
+  on the map drew red with white. Writing glyphs 104 and 102 into the
+  `E660H` entries of `8CH`/`8DH` and moving the cursor over them redrew the
+  armed kind 2 sprites in magenta, the colour of its unarmed sprites.
+- A byte comparison of every Gxx against the previous `cpc_graphics.py`
+  changed only `G6A`, `G6D`, `G6E` and `G71` (see notes).
+- `uv run verify.py` passed with the new `LOADER.CAS` and `LS2.CAS` hashes and
+  the expected `FDH` unit entries of `G6E`.
+
+Not yet seen in play: the converted sprites of The Stardrive, Saboteurs and
+Return to the Moonbase.
+
 ## Intro Chaining
 
 On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,

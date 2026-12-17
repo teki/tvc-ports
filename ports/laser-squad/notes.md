@@ -1495,6 +1495,64 @@ A drawn-content diff against the previous build changed only those glyphs:
 identical in pixels); `G6A` 135, 136, 140, 175; `G6B`, `G6D`, `G71` 175.
 Converted tiles moved slots in `G6A`-`G71` but draw the same.
 
+#### Unit colours in the borrowed-tile scenarios (2026-12-17)
+
+A tester of the December 16 build reported that a Melter Squad soldier
+turned white on readying a Marsec auto-gun. Units of every derived
+scenario were then audited by kind. `_unit_kinds` follows `6D10H`: each of
+the 20 unit records at `D39FH` names its kind in byte 0, and the kind's 32
+`B71CH` rows (one per in-use object) pick the glyph rows. A fan scenario's
+row table can run into other data, so a row counts only when all eight
+glyphs are drawable.
+
+- The Melter Squad's player kind 2 (`8CH`, `8DH`, Spectrum white `47H`) draws
+  unarmed with The Assassins' kind 2 CPC sprites (magenta and white). Its
+  armed row (glyphs 102-106) is new art that no donor tile draws, so it fell
+  to the raw converter in white. Saboteurs and Return to the Moonbase have
+  the same split for both kinds' dagger rows (glyphs 118-122, 150-154), and
+  The Stardrive for kind 0's row 155-162.
+- The Melter Squad's player kind 3 (cyan `05H`) uses exactly the sprites of
+  enemy kind 0 (yellow `46H`). On the Spectrum only the attribute tells them
+  apart; with one set of CPC tiles both sides looked the same (red and
+  white).
+
+With the user's approval (CPC-style recolouring rather than Spectrum
+colours), `derive_cpc_scenario` now converts a kind's sprites that no donor
+tile draws in the kind's most-used CPC pen, into free tile slots, when the
+kind has other CPC sprites. With no free slot left (Saboteurs and Return to
+the Moonbase kind 1), the glyph takes the kind's closest CPC sprite by shape,
+as the user chose for scenario 2's daggers. A kind whose CPC sprites are all
+an earlier kind's with another attribute gets the new temp-column value
+`FDH` (`USE_GLYPH_SWAP`) for its unit descriptors. `TVC_DRAW_LARGE_LOOKUP_MAPPED`
+then sets `TVC_PEN_SWAP`, and the hidden-code `TVC_COPY_LARGE_SWAPPED`
+copies the tile with pens 1 and 3 swapped. The Melter Squad's 15 free slots
+could not hold a recoloured copy of those 16 sprites; the copy toggles each
+pixel's low-nibble bit where the high one is set, so no tile is needed.
+
+Result in The Melter Squad: kind 2's armed sprites are magenta like its
+unarmed ones, and kind 3 is white with red trim against kind 0's red with
+white. Other unit views (the unit-information screen, death frames) draw
+glyphs through `60AFH` and are not swapped.
+
+A comparison with the previous `cpc_graphics.py` changed only `G6A` (tiles
+85-89, 91, 92, 94), `G6D` and `G71` (tiles 80, 81, 151-153), and `G6E` (tiles
+85, 92, 114, 144, 145 and the `5600H` unit entries), plus each one's glyph
+map; the other nine Gxx files are byte-identical.
+
+#### Open reports from the same tester (2026-12-17)
+
+- The Assassins 2 froze while the computer placed its units: the blocked
+  start square fixed on 2026-12-16; the tester had the older build.
+- The Melter Squad: a wall opposite the right entrance is see-through, and
+  shooting it shows an open door in the firing view while the normal view
+  keeps a wall. The firing view draws each value's `D2FFH` pattern with the
+  original `8495H` code, so a mismatch between the two views is in the fan
+  data, but the square is not yet identified. Value `3CH` (row 33, column
+  67) draws the closed-door glyph 87 but is no door (type 0). Waiting for
+  the tester's screenshots.
+- Saboteurs froze during opportunity fire. Not reproduced; waiting for the
+  WinTVC monitor output.
+
 ### Intro on the disk (2026-11-05)
 
 At the user's request the disk starts with a new TVC intro, `INTRO.CAS` from
