@@ -1545,13 +1545,28 @@ map; the other nine Gxx files are byte-identical.
   start square fixed on 2026-12-16; the tester had the older build.
 - The Melter Squad: a wall opposite the right entrance is see-through, and
   shooting it shows an open door in the firing view while the normal view
-  keeps a wall. The firing view draws each value's `D2FFH` pattern with the
-  original `8495H` code, so a mismatch between the two views is in the fan
-  data, but the square is not yet identified. Value `3CH` (row 33, column
-  67) draws the closed-door glyph 87 but is no door (type 0). Waiting for
-  the tester's screenshots.
-- Saboteurs froze during opportunity fire. Not reproduced; waiting for the
-  WinTVC monitor output.
+  keeps a wall. This is the scenario's own data. Value `3CH` (7 squares,
+  among them row 33, column 67, in the corridor by the right-hand deployment
+  zones) has the record `FF FF FF 36 00 00 ...`: door type 0, so it cannot be
+  opened; byte 5 zero, where walls and doors repeat byte 3, so it does not
+  block sight; and byte 4 zero, so destroying it leaves value `00H`. Its
+  `E79FH` entry is the Spectrum closed-door glyph 87 (the CPC tile has the
+  same shape) and its `D2FFH` firing pattern is the door pattern `77H`, drawn
+  by the unchanged `8495H` code. The `L6E` payload matches the TAP byte for
+  byte, so the Spectrum fan scenario behaves the same; nothing to fix in the
+  port.
+- Saboteurs froze during opportunity fire. Not reproduced. In rtvc
+  (2026-12-17), seven units readied auto-guns with CHANGE and kept over half
+  their APs, then ended nine turns (1 player); the computer's units never
+  walked into their view, so opportunity fire never started. Opportunity
+  fire has not been exercised in any scenario of the port yet. The B1F7H
+  options menu, hidden-movement screen and turn changes all ran without a
+  freeze. Next step: the tester's WinTVC monitor output (PC and SP at the
+  freeze) or a save from just before it.
+- Readying a weapon with CHANGE sets unit bytes `17H` (an object number,
+  `2EH` upwards for side 0), `19H` and `23H`-`24H` (object type and
+  ammunition); byte `25H` bit 0 is the unit's side, so a test must not write
+  a whole in-use block copied from the other side's units.
 
 ### Intro on the disk (2026-11-05)
 

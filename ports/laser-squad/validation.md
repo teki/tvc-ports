@@ -462,6 +462,12 @@ session.
 Not yet seen in play: the converted sprites of The Stardrive, Saboteurs and
 Return to the Moonbase.
 
+- Saboteurs, 1 player: shopping, deployment, CHANGE to ready auto-guns on
+  seven units, and nine END TURN cycles through the computer's hidden
+  movement and the options menu all ran without a freeze. No opportunity
+  fire started (the computer never moved into view), so the reported freeze
+  is still unreproduced.
+
 ## Intro Chaining
 
 On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,
