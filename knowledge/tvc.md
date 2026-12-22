@@ -136,6 +136,37 @@ Verified in the
 [Laser Squad beeper translation](../ports/laser-squad/notes.md#beeper-audio),
 including a differential timing probe against the original routines.
 
+## 256-line Picture
+
+The picture can be extended from 240 to 256 lines, which uses the 16 KiB video
+bank completely (64 rows of 4 lines, 64 bytes each). In 16-colour mode this
+shows 128 x 128 pixels with every row doubled. Change these CRTC registers
+from the firmware values:
+
+| Register | Firmware | 256 lines | Reason |
+| --- | ---: | ---: | --- |
+| R6 | 60 | 64 | displayed rows |
+| R7 | 66 | 68 | keeps the picture centred |
+| R14-R15 | `0EFFH` | `0FFFH` | frame interrupt on the new last line |
+
+The frame stays at 314 lines (49.76 Hz). The time from the frame interrupt to
+the next picture shrinks from 74 to 58 lines, about 11,600 T-states. Set all
+registers explicitly, because VT-DOS leaves other cursor values.
+
+**Observed** in rtvc on 64K and 64K+ configurations: the receiver model stays
+locked. It has not been tried on a real TVC; a television with much overscan
+may hide some lines. Originating use:
+[Celeste](../ports/celeste/notes.md#display).
+
+## Flicker-free Objects Without a Second Screen
+
+A plain 64K TVC has one video bank. Celeste keeps a background and a composed
+picture in U3 and copies only finished rectangles to the screen, starting at
+the frame interrupt. For moving scenery behind objects, compare the composed
+byte with the old background byte: if they are equal, no object covers it and
+the new byte can go to the screen at once. Measured costs and the update order
+are in the [Celeste notes](../ports/celeste/notes.md#one-picture).
+
 ## BASIC Retained Screen Characters and Command Injection
 
 The TVC has only graphics video RAM: displayed characters are rasterized into

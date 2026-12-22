@@ -1,6 +1,7 @@
 # AGENTS.md — TVC Ports
 
-This repository contains game ports and software-oriented porting knowledge.
+This repository contains TVC game development of every kind, plus the
+software-oriented knowledge gathered along the way.
 The sibling `rtvc` repository contains the emulator, command-line tools, and
 authoritative hardware/emulator documentation.
 
@@ -17,6 +18,25 @@ authoritative hardware/emulator documentation.
   in that port's `notes.md`.
 - A short hardware summary is acceptable when it explains a porting technique,
   but link to `rtvc` rather than reproducing its full hardware reference.
+
+## Project Types
+
+All projects live under `ports/<name>/` and declare `kind` in `port.toml`
+(no `kind` means `port`):
+
+- **`port`**: the original machine code runs on the TVC with its hardware
+  routines translated. The Porting Rules below apply. Example: Laser Squad.
+- **`reimplementation`**: the game is rewritten for the TVC because the
+  original cannot run there (another language or an incompatible machine).
+  Take behavior, constants, maps, and graphics from the original program, not
+  from memory or from other remakes. Record every intentional difference in
+  the project's `notes.md`. Porting Rules 4-7 apply. Example: Celeste.
+- **`original`**: a new game. There is no source to preserve; its design
+  document in the project directory is the reference. Porting Rules 5-7 apply.
+
+Agree the project type with the user before starting. Do not turn a `port`
+into a `reimplementation` without approval. Check the license of any
+third-party source before reusing its code; this repository is MIT-licensed.
 
 ## Porting Rules
 

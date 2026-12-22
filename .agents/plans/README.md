@@ -17,6 +17,8 @@ and individual ports.
 
 ## Current Plans
 
+- [Celeste two-room prototype](celeste-prototype.md): PICO-8
+  reimplementation; settle speed and flicker on a plain 64K TVC.
 - [Laser Squad beeper audio](laser-squad-beeper-audio.md): translate the
   three Spectrum beeper routines to the TVC sound DAC.
 - [Laser Squad drawing speed](laser-squad-draw-speed.md): bring the slow

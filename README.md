@@ -1,8 +1,8 @@
 # TVC Game Ports
 
-This repository contains reproducible ports of games to the Videoton TV
-Computer (TVC), together with the software-oriented knowledge gathered while
-making them.
+This repository contains games for the Videoton TV Computer (TVC): reproducible
+ports, reimplementations, and possibly new games. It also collects the
+software-oriented knowledge gathered while making them.
 
 The sibling [`rtvc`](https://github.com/teki/rtvc) repository is the emulator
 and toolchain. Its machine references describe hardware and emulator behavior.
@@ -29,6 +29,7 @@ disassembler, and Zx82 are listed in [tools/](tools/README.md).
 | Port | Original platform | TVC output | Status |
 | --- | --- | --- | --- |
 | [Laser Squad](ports/laser-squad/README.md) | ZX Spectrum 48K | Multi-load 720 KiB DSK | Working |
+| [Celeste Classic](ports/celeste/README.md) (reimplementation) | PICO-8 | CAS | Two-room prototype |
 
 Each port directory contains its build instructions, technical notes, source
 patches, and validation procedure.

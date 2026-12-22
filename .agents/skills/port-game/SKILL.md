@@ -1,15 +1,21 @@
 ---
 name: port-game
-description: Port, adapt, reverse engineer, document, build, or validate games for the TVC from Spectrum, CPC, or other source machines.
+description: Port, reimplement, create, reverse engineer, document, build, or validate games for the TVC, whether from Spectrum, CPC, or other source machines or as new games.
 ---
 
 # Port a Game to TVC
 
-Use this skill for work on a game port or reusable porting knowledge.
+Use this skill for work on any TVC game project or reusable knowledge.
 
-## Non-negotiable Rule
+First check the project's `kind` in `port.toml`; the types are defined in
+[AGENTS.md](../../../AGENTS.md#project-types). The rule below is for `port`
+projects. A `reimplementation` instead takes its behavior, constants, maps,
+and graphics from the original program and lists its intentional differences
+in `notes.md`. An `original` game follows its own design document.
 
-This is a port, not a reimplementation.
+## Non-negotiable Rule for Ports
+
+A `port` is not a reimplementation.
 
 - Preserve original control flow, algorithms, scripts, fonts, graphics, tables,
   and data wherever practical.
