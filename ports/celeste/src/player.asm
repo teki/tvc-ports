@@ -1,6 +1,8 @@
 ; "player", "player_spawn", hair, and collision with the room.
 
-SPAWN:  XOR A
+SPAWN:
+        SFX SFX4
+        XOR A
         LD (PST),A
         LD (SPST),A
         LD (SPDL),A
@@ -129,6 +131,7 @@ SPAWNUPD:
         LD A,5
         LD (SPDL),A
         LD (SHAKE),A
+        SFX SFX5
         LD A,(PX)
         LD D,A
         LD A,C
@@ -458,8 +461,13 @@ PLAYUPD:
         OR A
         JR Z,.nogr
         LD (HL),6
+        LD A,(DJUMP)
+        LD B,A
         LD A,(MAXDJ)
-        LD (DJUMP),A
+        CP B
+        JR Z,.full2
+        PSFX SFX54
+.full2: LD (DJUMP),A
         JR .g1
 .nogr:  LD A,(HL)
         OR A
@@ -602,6 +610,7 @@ PLAYUPD:
         ADD A,4
         LD E,A
         CALL PUFF
+        PSFX SFX1
         JR .nojmp
 .wall:  LD DE,0FD00H            ; "wall_dir"
         CALL SOLID
@@ -612,6 +621,7 @@ PLAYUPD:
         JR Z,.nojmp
         LD A,1
 .wj:    LD B,A
+        PSFX SFX2
         XOR A
         LD (JBUF),A
         LD HL,10000H-512
@@ -640,9 +650,11 @@ PLAYUPD:
         LD A,(HL)
         OR A
         JR NZ,.dash
+        PSFX SFX9
         CALL PUFFHERE
         JP ANIMATE
 .dash:  DEC (HL)
+        PSFX SFX3
         CALL PUFFHERE
         LD A,4
         LD (DASHT),A

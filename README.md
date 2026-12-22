@@ -29,7 +29,7 @@ disassembler, and Zx82 are listed in [tools/](tools/README.md).
 | Port | Original platform | TVC output | Status |
 | --- | --- | --- | --- |
 | [Laser Squad](ports/laser-squad/README.md) | ZX Spectrum 48K | Multi-load 720 KiB DSK | Working |
-| [Celeste Classic](ports/celeste/README.md) (reimplementation) | PICO-8 | CAS | All rooms and objects, no sound |
+| [Celeste Classic](ports/celeste/README.md) (reimplementation) | PICO-8 | CAS | Complete except music |
 
 Each port directory contains its build instructions, technical notes, source
 patches, and validation procedure.

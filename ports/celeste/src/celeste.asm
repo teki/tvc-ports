@@ -42,6 +42,7 @@ NBEAM   EQU 12                  ; rays from the big chest
 BEAMS   EQU 0AC0H               ; x, height, speed, length
 STACK   EQU 1900H               ; down to 1800H
 
+SNDBUF  EQU 0B90H               ; the sound effect that plays
 NSNOW   EQU 25
 NCLOUD  EQU 17
 CROWDED EQU 4                   ; platforms that make a room crowded
@@ -185,6 +186,15 @@ MIDX    EQU VARS+194            ; message "index" * 2
 MWCOL   EQU VARS+195            ; its columns still to be wiped
 FYF     EQU VARS+196            ; fraction of a fruit's y
 TCOL    EQU VARS+197            ; text colour, both pixels
+SNDT    EQU VARS+198            ; frames left of the current tone, 0 = silent
+SNDPTR  EQU VARS+199
+SFXT    EQU VARS+201            ; "sfx_timer"
+FSDEL   EQU VARS+202            ; flying fruit "sfx_delay"
+RTT     EQU VARS+203            ; room title: 30-1 shown, 0 none
+RTSEC   EQU VARS+204            ; the second it shows
+PLOTP   EQU VARS+205            ; PLOT to 0 = background, 20H = picture
+CURT    EQU VARS+206            ; dark byte columns on each side
+SFXNO   EQU VARS+207            ; last effect played + 1, for the tests
 
 K_L     EQU 0
 K_R     EQU 1
@@ -193,12 +203,33 @@ K_D     EQU 3
 K_J     EQU 4
 K_X     EQU 5
 
+; "sfx": play effect number num, always. Keeps all registers.
+        MACRO SFX num
+        PUSH AF
+        LD A,num
+        CALL PLAY
+        POP AF
+        ENDM
+; "psfx": only when no more important effect was started just before
+        MACRO PSFX num
+        PUSH AF
+        LD A,(SFXT)
+        OR A
+        LD A,num
+        CALL Z,PLAY
+        POP AF
+        ENDM
+
         BASIC_START
         DI
         LD SP,STACK
         LD A,MAPU2              ; before the clouds overwrite the packed data
         OUT (02H),A
-        LD HL,PACKED
+        LD HL,PACKED            ; it may reach into U2, where it goes
+        LD DE,0C000H
+        LD BC,END-PACKED
+        LDIR
+        LD HL,0C000H
         LD DE,ROOMS
         CALL UNPACK
         LD A,MAPVID
@@ -252,6 +283,7 @@ TITLE:  LD SP,STACK
         LD (PQUIT),A
         LD A,75
         LD (SYNCX),A
+        CALL SILENCE
         XOR A
         OUT (00H),A
         LD HL,GOTFR             ; fruit, time, and items
@@ -291,6 +323,7 @@ TFRAME: LD A,2                  ; a shake may have moved the picture
         AND 1<<K_J | 1<<K_X
         JR Z,TLOOP
 
+        SFX SFX38
         LD B,3                  ; flash, then go dark and start
 .flash: PUSH BC
         LD C,0FFH
@@ -380,7 +413,13 @@ INTSRC: PUSH AF
         LD A,(FRAMES)
         INC A
         LD (FRAMES),A
-        POP AF
+        LD A,(SNDT)
+        OR A
+        JR Z,.quiet
+        DEC A
+        LD (SNDT),A
+        CALL Z,SNDNEXT
+.quiet: POP AF
         EI
         RET
 INTEND:
@@ -535,6 +574,12 @@ STEP:   LD HL,(STEPS)
         INC HL
         LD (STEPS),HL
         CALL COUNTTIME
+        LD HL,SFXT
+        LD A,(HL)
+        OR A
+        JR Z,.sfx
+        DEC (HL)
+.sfx:
         LD A,(FREEZE)
         OR A
         JR Z,.run
@@ -594,6 +639,8 @@ STEP:   LD HL,(STEPS)
         OR A
         RET NZ
 .shown: CALL ITEMSHOW
+        CALL ROOMTITLE
+        CALL CURTAIN
         CALL HAIRUPD
         CALL DEADUPD
         LD A,1
@@ -610,6 +657,7 @@ DRAWALL:
         CALL FRUITDRAW
         CALL PLAYERDRAW
         CALL SMOKEDRAW
+        CALL TITLEDRAW
         CALL SNOWDRAW
         CALL DEADDRAW
         LD A,1
@@ -637,6 +685,7 @@ RND:    PUSH HL
         POP HL
         RET
 
+        INCLUDE "sound.asm"
         INCLUDE "room.asm"
         INCLUDE "render.asm"
         INCLUDE "effects.asm"
@@ -644,8 +693,9 @@ RND:    PUSH HL
         INCLUDE "objects.asm"
         INCLUDE "blocks.asm"
         INCLUDE "items.asm"
+        INCLUDE "title.asm"
         INCLUDE "blit.inc"
         INCLUDE "data.inc"
 END:
         ASSERT PACKED <= 7000H, "program overlaps the cloud coverage"
-        ASSERT END <= 8000H, "packed data overlaps page 2"
+        ASSERT END <= 0B000H, "packed data too long"

@@ -163,10 +163,11 @@ SNOWDRAW:
         CP 128
         JP NC,.skip
         LD E,A
-        LD A,B
-        SUB 32
-        CP 128
+        LD A,B                  ; CURTSNOW changes these numbers
+.left:  SUB 32
+.width: CP 128
         JP NC,.skip
+.add:   ADD A,0
         LD (SNPTR),HL
         SRL A
         LD D,A                  ; byte column

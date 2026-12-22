@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from pack import pack
+import sound
 from title import FONT, title_pixels
 
 # Attribute bits used by the collision code (see src/player.asm).
@@ -12,6 +13,7 @@ SPIKE_BITS = {59: 0x08, 17: 0x20, 27: 0x40, 43: 0x80}
 EXTRA_BITS = {**SPIKE_BITS, 23: 0x01}  # a falling floor starts solid
 FAKE_WALL = (64, 65, 80, 81)
 BIG_CHEST = (96, 97, 112, 113)
+TITLE_BUFFER = 41 * 13 + 17 * 7  # bytes of a room title and its time
 PLATFORMS_AT = 14  # where the platforms start in an object list
 MESSAGE = "-- CELESTE MOUNTAIN --#THIS MEMORIAL TO THOSE# PERISHED ON THE CLIMB"
 SPRING, BALLOON, FALL_FLOOR = 18, 22, 23
@@ -191,7 +193,15 @@ class Converter:
             pixel_pair(self.palette[row[x]], self.palette[row[x + 1]])
             for row in title_pixels(self.cart) for x in range(0, 128, 2)
         ))
-        if len(data) > 0x4000:
+        sounds = [sound.convert(self.cart, number) for number in sound.USED]
+        addresses["SOUNDS"] = BANK + len(data)
+        place = BANK + len(data) + 2 * len(sounds)
+        for values in sounds:
+            data += place.to_bytes(2, "little")
+            place += len(values)
+        data += b"".join(sounds)
+        addresses["TITLEBUF"] = BANK + len(data)  # written by the game
+        if len(data) + TITLE_BUFFER > 0x4000:
             raise ValueError("U2 is full")
         addresses["BANKEND"] = BANK + len(data)
         return bytes(data), addresses
@@ -212,6 +222,8 @@ class Converter:
         emit += [f"{name} EQU {address}" for name, address in addresses.items()]
         emit.append(f"NROOMS EQU {len(maps)}")
         emit.append(f"NPLATAT EQU {PLATFORMS_AT}")
+        emit.append(f"SNDLEN EQU {sound.BUFFER}")
+        emit += [f"SFX{number} EQU {i}" for i, number in enumerate(sound.USED)]
         emit.append(f"MSGLEN EQU {len(MESSAGE)}")
         emit.append(f"BLACK2 EQU {pixel_pair(BLACK, BLACK)}")
         for name, colour in (("RED", 8), ("WHITE", 7), ("GREEN", 11)):

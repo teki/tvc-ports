@@ -55,6 +55,7 @@ class Model:
         ]
         self.load_items()
         self.start_playing()
+        self.sound, self.sound_timer = 4, 0  # the last effect and "sfx_timer"
 
     def start_playing(self):
         self.p_jump = self.p_dash = False
@@ -62,6 +63,15 @@ class Model:
         self.dash_effect = 0
         self.djump = self.max_djump
         self.rx = self.ry = 0
+
+    def sfx(self, number, timer=None):
+        self.sound = number
+        if timer is not None:
+            self.sound_timer = timer
+
+    def psfx(self, number):
+        if self.sound_timer <= 0:
+            self.sound = number
 
     def tiles_under(self, ox, oy):
         x, y = self.x + 1 + ox, self.y + 3 + oy
@@ -90,6 +100,7 @@ class Model:
     def break_floor(self, floor_):
         if floor_.state == 0:
             floor_.state, floor_.time = 1, 15
+            self.psfx(15)
             for b in self.blocks:
                 if b.tile == 18 and (b.x, b.y) == (floor_.x, floor_.y - 8):
                     b.hide_in = 15
@@ -108,6 +119,7 @@ class Model:
                 b.time -= 1
                 if b.time <= 0 and not (there and self.touches(b)):
                     b.state, b.time = 0, 0
+                    self.psfx(7)
         elif b.tile == 22:
             if b.state:
                 b.phase = (b.phase + 655) % 65536
@@ -115,10 +127,12 @@ class Model:
                 wave = round(-127 * sin((b.phase >> 8) * pi / 128)) / 64
                 if there and self.djump < self.max_djump and self.touches(b, y=b.y + wave, grow=1):
                     self.djump, b.state, b.time = self.max_djump, 0, 60
+                    self.psfx(6)
             elif b.time > 0:
                 b.time -= 1
             else:
                 b.state = 22
+                self.psfx(7)
         else:
             if b.hide_for > 0:
                 b.hide_for -= 1
@@ -127,6 +141,7 @@ class Model:
             elif b.state == 18:
                 if there and self.touches(b) and self.vy >= 0:
                     b.state, b.time = 19, 10
+                    self.psfx(8)
                     self.y, self.vx, self.vy, self.djump = b.y - 4, self.vx * 0.2, -3, self.max_djump
                     for other in self.blocks:
                         if other.tile == 23 and (other.x, other.y) == (b.x, b.y + 8):
@@ -153,6 +168,7 @@ class Model:
                 self.fruit_start = self.fruit_y
                 self.phase = 0x8000 if kind == 1 else 0
         self.fruit_v = self.fruit_r = 0
+        self.fly_delay = 8
         self.got = False
         self.key, self.chest = find(8), find(20, -4)
         self.has_key, self.chest_time, self.chest_x = 0, 20, 0
@@ -167,7 +183,7 @@ class Model:
             "chest time": self.chest_time if self.tiles.find(20) >= 0 else 20,
             "big chest": self.big_state, "pause": self.pause, "orb": int(self.orb is not None),
             "max djump": self.max_djump, "message": self.index, "flag": self.flag_shown,
-            "freeze": self.freeze,
+            "freeze": self.freeze, "sound": self.sound,
         }
         if self.fruit:
             items["fruit x"], items["fruit y"] = self.fruit_x, floor(self.fruit_y)
@@ -193,6 +209,9 @@ class Model:
             self.fruit_r -= amount
             self.fruit_y += amount
             if self.fly:
+                self.fly_delay -= 1
+                if self.fly_delay == 0:
+                    self.sfx(14, 20)
                 self.fruit_v = appr(self.fruit_v, -3.5, 0.25)
                 if self.fruit_y < -16:
                     self.fruit = 0
@@ -206,10 +225,12 @@ class Model:
             self.fruit_y = self.fruit_start + self.wave() * 5 / 256
         if self.meets(self.fruit_x, self.fruit_y):
             self.fruit, self.got, self.djump = 0, True, self.max_djump
+            self.sfx(13, 20)
 
     def update_key(self):
         if not self.has_key and self.meets(*self.key):
             self.has_key = 1
+            self.sfx(23, 10)
 
     def update_chest(self):
         if self.has_key:
@@ -219,6 +240,7 @@ class Model:
                 self.fruit_x = self.chest_x
                 self.fruit_y = self.fruit_start = self.chest[1] - 4
                 self.chest = None
+                self.sfx(16, 20)
 
     def show_special(self):
         """What the original does while it draws."""
@@ -227,16 +249,21 @@ class Model:
             if self.wipe:
                 self.wipe -= 1  # the game takes eight steps to remove the text
             elif self.meets(x + 4, y):
-                self.index = min(self.index + 1, 136)
+                if self.index < 136:
+                    self.index += 1
+                    if self.index % 2 == 0:
+                        self.sfx(35)
             elif self.index:
                 self.index, self.wipe = 0, 7
-        elif self.flag and self.meets(*self.flag):
+        elif self.flag and not self.flag_shown and self.meets(*self.flag):
+            self.sfx(55, 30)
             self.flag_shown = 1
         elif self.big_chest:
             x, y = self.big_chest
             if self.big_state == 0:
                 if self.meets(x, y + 8, 16) and self.solid(0, 1):
                     self.big_state, self.big_time, self.pause = 1, 60, 1
+                    self.sfx(37)
                     self.vx = self.vy = 0
             elif self.big_state == 1:
                 self.big_time -= 1
@@ -246,6 +273,7 @@ class Model:
                 self.orb[1] = appr(self.orb[1], 0, 0.5)
                 if self.orb[1] == 0 and self.meets(x + 4, floor(self.orb[0] + 0.5)):
                     self.freeze, self.max_djump, self.djump, self.orb = 10, 2, 2, None
+                    self.sfx(51)
 
     def ice(self, ox, oy):
         return any(self.flags[t] & 16 for t in self.tiles_under(ox, oy))
@@ -285,6 +313,7 @@ class Model:
                 self.y += sign(amount)
 
     def update(self, keys):
+        self.sound_timer = max(0, self.sound_timer - 1)
         if self.freeze:
             self.freeze -= 1
             if self.freeze:
@@ -324,6 +353,7 @@ class Model:
             if self.vy > 0 and self.y > self.target:
                 self.y, self.vx, self.vy = self.target, 0, 0
                 self.state, self.delay = 2, 5
+                self.sfx(5)
         else:
             self.delay -= 1
             if self.delay < 0:
@@ -334,6 +364,7 @@ class Model:
         inp = 1 if keys & RIGHT else -1 if keys & LEFT else 0
         if self.spikes() or self.y > 128:
             self.dead = True
+            self.sfx(0, 12)
             return
         on_ground = self.solid(0, 1)
         jump = bool(keys & JUMP) and not self.p_jump
@@ -342,6 +373,8 @@ class Model:
         dash = bool(keys & DASH) and not self.p_dash
         self.p_dash = bool(keys & DASH)
         if on_ground:
+            if self.djump < self.max_djump:
+                self.psfx(54)
             self.grace, self.djump = 6, self.max_djump
         elif self.grace > 0:
             self.grace -= 1
@@ -369,12 +402,16 @@ class Model:
                 if self.grace > 0:
                     self.jbuffer = self.grace = 0
                     self.vy = -2
+                    self.psfx(1)
                 else:
                     wall = -1 if self.solid(-3, 0) else 1 if self.solid(3, 0) else 0
                     if wall:
+                        self.psfx(2)
                         self.jbuffer = 0
                         self.vy = -2
                         self.vx = -wall * 2
+            if dash:
+                self.psfx(3 if self.djump > 0 else 9)
             if self.djump > 0 and dash:
                 self.djump -= 1
                 self.has_dashed = True

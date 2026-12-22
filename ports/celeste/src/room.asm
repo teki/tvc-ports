@@ -201,6 +201,8 @@ LOADROOM:
         XOR A
         LD (MIDX),A             ; the memorial's text is gone
         LD (MWCOL),A
+        LD (CURT),A
+        CALL CURTSNOW
         LD HL,(OBJBUF+NPLATAT-3)  ; the big chest too is background
         LD A,L
         CP 96
@@ -265,6 +267,10 @@ ROOMOBJS:
         LD (PLFRESH),A          ; the platforms jump back
         LD (DELAYR),A
         LD (DPT),A
+        LD A,8
+        LD (FSDEL),A
+        CALL NEWTITLE
+        XOR A
         LD HL,SMOKE
         LD DE,8
         LD B,NSMOKE

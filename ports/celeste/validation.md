@@ -18,8 +18,10 @@ and then runs `tests/check_game.py`, which starts one headless emulator
 - `items0`-`items3`: takes every fruit and key, opens every chest and the big
   chest, takes the orb, and lets every flying fruit escape, all against the
   model. After the orb, random input with two dashes.
-- `texts`: the memorial's message, its removal, and the result at the flag,
-  compared with the background picture.
+- `texts`: the memorial's message, its removal, the result at the flag, the dark
+  sides, and four room titles, compared with the picture.
+- `sound0`-`sound3`: the data that starts, and for every effect the port writes and the
+  time of each entry. The model also predicts which effect plays at each step.
 - `wall`: dashes into the first room's wall and checks the picture behind it.
 - `rooms0`-`rooms5`: loads every room and compares its tiles, attributes, and
   background picture with the cartridge. Reports the time while standing.
@@ -40,7 +42,7 @@ One check runs with, for example, `uv run tests/check_game.py path3`.
 The model covers spawning, running, jumping, wall jumps, dashes, spikes, and
 the unbroken fake wall, ice, and all objects except moving platforms and the
 breaking wall. The rays, the flag's animation, and the "1000" after a fruit were
-only looked at in screenshots.
+only looked at in screenshots. Nobody has listened to the sound yet.
 
 ## Manual and one-off checks
 

@@ -13,9 +13,10 @@ import time
 
 PORT_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = PORT_ROOT.parents[1]
-sys.path.insert(0, str(REPO_ROOT / "tools"))
+sys.path[:0] = [str(PORT_ROOT), str(REPO_ROOT / "tools")]
 
 from rtvc import parse_rtvc_toml
+from sound import USED
 
 MACHINE = "64k,tvc12"
 FRAME_CYCLES = 62_800
@@ -183,6 +184,7 @@ class State:
             "chest": one("CST") > 0, "chest time": one("CHT"), "big chest": one("BST"),
             "pause": one("PAUSE"), "orb": one("ORBON"), "max djump": one("MAXDJ"),
             "message": one("MIDX"), "flag": one("FSHOW"), "freeze": one("FREEZE"),
+            "sound": USED[one("SFXNO") - 1],
         }
         if items["fruit"]:
             items["fruit x"], items["fruit y"] = one("FX") - 32, one("FY") - 32

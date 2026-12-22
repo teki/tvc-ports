@@ -5,9 +5,9 @@ by Maddy Thorson and Noel Berry (PICO-8, 2015) for the TVC. The game logic is
 translated by hand from the Lua in the original cartridge; maps and sprites
 are converted from it at build time.
 
-**Status: all 31 rooms with all their objects**, without sound. It runs on a
-plain 64K TVC. Room titles, the time display, and the last effect at the summit
-are missing. Nobody has played it from start to end yet.
+**Status: complete except for the music.** All 31 rooms with their objects,
+room titles, time, sound effects, and the summit. It runs on a plain 64K TVC.
+Nobody has played it from start to end yet.
 
 ## Build and run
 

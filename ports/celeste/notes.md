@@ -24,17 +24,16 @@ for clouds, which lets the code tell cloud pixels from tile pixels.
 | --- | --- |
 | `0038H` | interrupt handler, counts TV frames |
 | `0100H-18FFH` | lookup tables, variables, current room, stack |
-| `19EFH-6828H` | program and graphics |
-| `6829H-7FB1H` | packed U2 contents, not needed after the start |
+| `19EFH-6C6DH` | program and graphics |
+| `6C6EH-873FH` | packed U2 contents, not needed after the start |
 | `7000H-7FFFH` | cloud coverage: a count per byte column and pair of rows |
-| `8000H-BFFFH` | video RAM; behind it in U2: rooms, object lists, tiles, start screen (to `AE9AH`) |
+| `8000H-BFFFH` | video RAM; behind it in U2: rooms, object lists, tiles, start screen, sounds, title boxes (to `B516H`) |
 | `C000H-DFFFH` | background: tiles and clouds, 64 bytes x 128 rows |
 | `E000H-FFFFH` | composed picture: background and objects |
 
-The packed data may extend to `7FFFH` and is 78 bytes short of it, so the next
-addition to the program has to make room first (compiled sprites are the
-largest part that can shrink). It overlaps the cloud coverage, since that is only
-used after the start. `pack.py` describes the format. All rooms and tiles go
+The packed data may extend into page 2: before unpacking it is moved to
+`C000H`, which is free then. The program itself has to end below `7000H`.
+`pack.py` describes the format. All rooms and tiles go
 through one stream, so rooms share their repeating parts: 10.9 KB become
 5.4 KB. The start screen is packed inside it once more and is unpacked to
 `C000H` when shown. U2 takes the place of the video RAM only while a room is
@@ -99,6 +98,27 @@ and one up to there.
 With two dashes the hair is white and green. `RECOLOUR` makes these player
 images from the red ones when it draws them.
 
+## Room titles and the summit
+
+`ROOMTITLE` prints the title and the time once into the composed picture and
+keeps the two boxes in U2 (`TITLEBUF`). `TITLEDRAW` copies them over every
+picture, before the snow. This costs about 12,000 T-states a picture while the
+title is shown; printing it again, when the second changes, costs 60,000 once.
+
+At the summit the black sides are part of the background, one byte column more
+or less on each side in a step. The snow stays out of them.
+
+## Sound
+
+`sound.py` turns the cartridge's effects into (frames, divisor, volume)
+entries. They lie in U2; `PLAY` copies one to `SNDBUF` and the frame interrupt
+sends the entries to the sound ports. The TVC has one square wave, so a new
+effect replaces the old one. `PSFX` follows the original's rule that small
+effects do not interrupt important ones ("sfx_timer").
+
+The start effect (38) is cut to the length of the buffer: the first room's
+sound follows before its end.
+
 ## Game speed
 
 The original logic runs 30 times a second. Its constants are not rescaled for
@@ -118,13 +138,16 @@ steps a picture). Snow and clouds move once a picture, 1.2 times as far.
 
 | Room | Speed | Steps/s | Mean T-states | Maximum | Late pictures |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 m | original | 29.8 | 114,853 | 165,754 | 8 |
-| 100 m | slower | 24.8 | 107,751 | 145,403 | 1 |
-| 400 m (12 falling floors) | original | 29.8 | 128,914 | 179,624 | 39 |
-| 700 m (10 platforms) | original | 29.9 | 129,747 | 204,327 | 36 |
-| 700 m | slower | 24.7 | 116,180 | 197,329 | 4 |
-| 1500 m (floors, spring, balloon) | original | 29.8 | 132,273 | 202,469 | 41 |
-| 2100 m (6 balloons, spring) | original | 29.9 | 131,367 | 246,542 | 49 |
+| 100 m | original | 29.9 | 120,856 | 183,919 | 15 of 192 |
+| 100 m | slower | 24.6 | 109,270 | 141,956 | 1 of 192 |
+| 400 m (12 falling floors) | original | 29.8 | 127,544 | 181,177 | 30 of 198 |
+| 700 m (10 platforms) | original | 29.8 | 133,028 | 190,157 | 30 of 167 |
+| 700 m | slower | 24.1 | 115,077 | 161,065 | 6 of 215 |
+| 1500 m (floors, spring, balloon) | original | 29.8 | 145,876 | 230,862 | 34 of 98 |
+| 2100 m (6 balloons, spring) | original | 29.8 | 137,238 | 231,783 | 40 of 148 |
+
+The table leaves out the pictures up to the end of the room title. They take
+129,000-167,000 on average; most of that second the player is still arriving.
 
 Random input takes another course after each change to the program, so the
 counts of late pictures vary between builds.
@@ -167,11 +190,15 @@ hair 12,000 to draw, one smoke puff 4,500, one moving platform 4,000-5,000.
   in the original).
 - The rays from the big chest: at most 12 at a time.
 - The memorial's text disappears from left to right in eight steps.
-- At the summit the picture does not get narrower around the player yet.
+- At the summit the sides go dark by up to 2 pixels a step, so a dash can be
+  ahead of them. After a death they open again instead of vanishing.
+- A room title is in front of the player even just after the arrival.
+- One square wave instead of four channels and eight instruments. Noise is a
+  random tone in every TV frame, and notes shorter than a frame can be lost.
 - Large snowflakes are aligned to two pixels. Smoke is not flipped vertically.
 - Screen shake is horizontal only, by two pixels (CRTC R2).
 - Death particles have two sizes instead of shrinking gradually.
 
 ## Not done yet
 
-- Room title with the time, the dark sides at the summit, and sound.
+- Music. Its three or four voices would need a new one-voice arrangement.

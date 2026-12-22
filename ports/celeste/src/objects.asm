@@ -275,7 +275,16 @@ FRUITUPD:
         LD A,(FFLY)
         OR A
         JR Z,.wait
-        LD HL,(FVY)
+        LD HL,FSDEL
+        LD A,(HL)
+        OR A
+        JR Z,.away
+        DEC (HL)
+        JR NZ,.away
+        LD A,20
+        LD (SFXT),A
+        SFX SFX14
+.away:  LD HL,(FVY)
         LD DE,10000H-896
         LD BC,64
         CALL APPR
@@ -323,6 +332,9 @@ FRUITUPD:
         LD E,A
         CALL HITROWS
         RET NC
+        LD A,20
+        LD (SFXT),A
+        SFX SFX13
         LD A,(MAXDJ)
         LD (DJUMP),A
         LD HL,GOTFR
@@ -444,6 +456,9 @@ WALLUPD:
         LD (VY),HL
         LD A,0FFH
         LD (DASHT),A
+        LD A,20
+        LD (SFXT),A
+        SFX SFX16
         XOR A
         LD (FWA),A
         INC A
@@ -627,7 +642,10 @@ SMOKEDRAW:
         RET
 
 ; "kill_player"
-KILL:   LD HL,(DEATHS)
+KILL:   LD A,12
+        LD (SFXT),A
+        SFX SFX0
+        LD HL,(DEATHS)
         INC HL
         LD (DEATHS),HL
         LD A,2

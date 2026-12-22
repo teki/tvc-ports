@@ -7,7 +7,8 @@
 path:    the player's position against tests/model.py, update by update
 objects: every spring, balloon, and falling floor against the model
 items:   every fruit, key, chest, and the orb against the model
-texts:   the memorial's message and the flag's result
+texts:   the memorial's message, the flag's result, and room titles
+sound:   the effects' data, timing, and port writes
 wall:    the first room's fake wall
 rooms:   every room's tiles, attributes, and picture against the cartridge
 skip:    the N and B keys
@@ -26,6 +27,7 @@ import sys
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 
+import sound
 from emulator import DASH, DOWN, FRAME_CYCLES, JUMP, LEFT, RIGHT, UP, Game
 from model import Model
 from gfx import BIG_CHEST, EXTRA_BITS, MESSAGE, pixel_pair
@@ -146,7 +148,7 @@ def follow_path(game, model, keys_list, where, events=None):
                 f"objects {[(blocks[i], model.blocks[i].fields()) for i in differ]}, items {wrong}"
             )
         rounded += 1
-        if wrong.keys() - {"djump", "freeze"}:
+        if wrong.keys() - {"djump", "freeze", "sound"}:
             raise SystemExit(f"{where}: step {count}: items differ: {wrong}")
         if model.dead or state == 2:  # the other one must die at once too
             for _ in range(3):
@@ -160,6 +162,8 @@ def follow_path(game, model, keys_list, where, events=None):
         model.x, model.y, model.rx, model.ry = x, y, rx / 256, ry / 256
         model.vx, model.vy = signed(data[4:6]) / 256, signed(data[6:8]) / 256
         model.djump = game.read("DJUMP")[0]
+        model.sound = items["sound"]
+        model.sound_timer = now.read("SFXT")[0]
         for mine, theirs in zip(blocks, model.blocks):
             theirs.state, theirs.time, theirs.hide_in, theirs.hide_for = mine[1:5]
     return count, rounded
@@ -250,6 +254,33 @@ def text_pixels(pixels, x, y, text, colour):
         x += 4
 
 
+def check_title_box(game, room, name, x):
+    """The title over the picture, then the picture without it."""
+    game.write("SECS", 40, 61, 0)
+    game.write("FRM30", 0)
+    game.go_to_room(room)
+    pixels = [[8] * 128 for _ in range(128)]
+    text_pixels(pixels, x, 62, name, 15)
+    text_pixels(pixels, 5, 5, "01:01:40", 15)
+    text = bytes(pixel_pair(row[x], row[x + 1]) for row in pixels for x in range(0, 128, 2))
+    places = [y * 64 + c for y in range(58, 71) for c in range(12, 53)]
+    places += [y * 64 + c for y in range(4, 11) for c in range(2, 19)]
+    for times in ((26, 20, 14), (0, 0, 0)):
+        left = set(places)
+        for wanted in times:
+            while game.read("RTT")[0] > wanted:
+                game.step(0)
+            game.step(0)
+            game.stop_at("BLITTED", "FRAME")
+            verify_picture(game, f"title of room {room}")
+            shadow = game.read(0xE000, 0x2000)
+            expected = text if wanted else game.read(0xC000, 0x2000)
+            left = {i for i in left if shadow[i] != expected[i]}  # snow hides some
+            game.stop_at("BLITTED", "FRAME")
+        if left:
+            raise SystemExit(f"title of room {room}: {len(left)} wrong bytes at {times}")
+
+
 def check_texts():
     """The memorial's message and the result at the flag."""
     cart, palette = acquire_cart(), config()["graphics"]["palette"]
@@ -290,6 +321,11 @@ def check_texts():
         text_pixels(pixels, 50, 17, "02:10:07", 15)
         text_pixels(pixels, 48, 24, "DEATHS:1081", 15)
 
+    def dark_result(pixels):
+        result(pixels)
+        for row in pixels:
+            row[:24] = row[104:] = [8] * 24
+
     with Game() as game:
         model = load_model(game, 11)
         place(game, model, 60, 40)
@@ -305,9 +341,15 @@ def check_texts():
         game.write("SECS", 7, 130, 0)
         game.write("GOTFR", *[1] * 12)
         place(game, model, 60, 48)
-        follow_path(game, model, [0] * 8, "flag")
-        compare(game, 30, "flag", result)
-    return "texts: the message appears and goes away, the flag shows the result"
+        follow_path(game, model, [0] * 14, "flag")
+        compare(game, 30, "flag", dark_result)
+        place(game, model, 4, 104)
+        follow_path(game, model, [0] * 14, "away from the flag")
+        compare(game, 30, "away from the flag", result)
+        for room, name, x in ((8, "900 M", 54), (11, "OLD SITE", 48), (20, "2100 M", 52), (30, "SUMMIT", 52)):
+            check_title_box(game, room, name, x)
+    return ("texts: the message appears and goes away, the flag shows the result, "
+            "the sides go dark and light, and the room titles are right")
 
 
 def check_path(seed, original_speed=True):
@@ -512,29 +554,80 @@ def check_wall():
     return "wall: breaks, shows the tiles and clouds behind it, and leaves the fruit"
 
 
+def check_sound(part, parts):
+    """The right data starts, and the interrupt sends it to the sound ports."""
+    cart = acquire_cart()
+    data = {number: sound.convert(cart, number) for number in sound.USED}
+    started = set()
+    with Game() as game:
+        game.skip(20)
+        last = 0
+        for keys in random_keys(3 + part, 160):
+            state = game.step(keys)
+            index = state.read("SFXNO")[0]
+            if index and index != last:
+                number = sound.USED[index - 1]
+                if game.read("SNDBUF", len(data[number])) != data[number]:
+                    raise SystemExit(f"sound {number}: wrong data")
+                started.add(number)
+            last = index
+        game.hold(0)  # nothing else may start a sound
+        game.go_to_room(2)
+        game.skip(50)
+        for number, values in list(data.items())[part::parts]:
+            start = game.symbols["SNDBUF"]
+            game.command("write_memory", addr=start, data=list(values))
+            game.write("SNDPTR", start & 255, start >> 8)
+            game.write("SNDT", 1)
+            game.stop_at("SNDNEXT")
+            for i in range(0, len(values) - 1, 3):
+                frames, low, high = values[i : i + 3]
+                game.command("instruction_trace_start", capacity=40)
+                game.stop_at("SNDSET")
+                entries = game.command("instruction_trace_list")["entries"]
+                game.command("instruction_trace_stop")
+                writes = [
+                    (w["port"] & 255, w["value"])
+                    for entry in entries for w in entry["port_writes"]
+                ]
+                wanted = [(4, low), (5, 0x10 | high & 15), (6, 0x82 | high >> 4 << 2)]
+                if writes != wanted:
+                    raise SystemExit(f"sound {number}: {writes} instead of {wanted}")
+                cycles = game.stop_at("SNDNEXT")[1]
+                if not (frames - 0.1) * FRAME_CYCLES < cycles < (frames + 0.1) * FRAME_CYCLES:
+                    raise SystemExit(f"sound {number}: {cycles} T-states for {frames} frames")
+            game.stop_at("SILENCE")
+            game.stop_at("FRAME")  # let it clear the timer
+    return f"sound, part {part + 1} of {parts}: {len(sound.USED[part::parts])} effects are played as converted; started in play: {sorted(started)}"
+
+
 def check_speed(room, original_speed=True):
     with Game(original_speed) as game:
         if room:
             game.go_to_room(room)
         game.skip(40)
-        slips = game.word("SLIPS")
-        times, elapsed, steps, now = [], 0, 0, game.state()
+        elapsed, steps, now = 0, 0, game.state()
+        plain, titled = [], []
         for keys in random_keys(room + 20, 250):
             blit, logic, wait = game.update(keys)
             before, now = now, game.state()
             if now.read("ROOM") == before.read("ROOM"):  # not a room load
-                times.append(blit + logic)
+                late = now.word("SLIPS") - before.word("SLIPS")
+                (titled if before.read("RTT")[0] else plain).append((blit + logic, late))
                 elapsed += blit + logic + wait
                 steps += now.word("STEPS") - before.word("STEPS")
-        slips = game.word("SLIPS") - slips
     rate = steps * CPU_HZ / elapsed
     if original_speed and not 29.5 < rate < 30.5:
         raise SystemExit(f"speed {room}: {rate:.1f} steps a second instead of 30")
-    return (
-        f"speed {room}, {name(original_speed)}: {rate:.1f} steps/s, mean "
-        f"{sum(times) // len(times)}, max {max(times)} of {2 * FRAME_CYCLES} "
-        f"T-states; {slips} of {len(times)} pictures late"
-    )
+    def summary(pictures):
+        if not pictures:
+            return "none"
+        cycles = [c for c, _ in pictures]
+        return (f"{len(pictures)} pictures, mean {sum(cycles) // len(cycles)}, "
+                f"max {max(cycles)} T-states, {sum(late for _, late in pictures)} late")
+
+    return (f"speed {room}, {name(original_speed)}: {rate:.1f} steps/s; play: {summary(plain)}; "
+            f"after an arrival: {summary(titled)}")
 
 
 # Not modelled: the platforms in 6, 10, and 17.
@@ -548,6 +641,7 @@ CHECKS = {
     **{f"rooms{i}": (check_rooms, range(31)[i::6]) for i in range(6)},
     **{f"objects{i}": (check_objects, i, 9) for i in range(9)},
     **{f"items{i}": (check_items, ITEM_ROOMS[i::4]) for i in range(4)},
+    **{f"sound{i}": (check_sound, i, 4) for i in range(4)},
     "texts": (check_texts,), "wall": (check_wall,), "skip": (check_skip,), "title": (check_title,),
     "picture0": (check_picture, 0), "picture6": (check_picture, 6),
     "picture4": (check_picture, 4), "picture21": (check_picture, 21),

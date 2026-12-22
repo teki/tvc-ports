@@ -27,8 +27,8 @@ it into an ignored cache, but it remains uncommitted unless redistribution has
 been explicitly approved.
 
 - [Laser Squad](laser-squad/README.md) — ZX Spectrum 48K to TVC, multi-load DSK
-- [Celeste Classic](celeste/README.md) — PICO-8 reimplementation, all
-  rooms and objects, no sound, CAS
+- [Celeste Classic](celeste/README.md) — PICO-8 reimplementation, complete
+  except music, CAS
 
 The original Laser Squad files remain in `rtvc` until this standalone copy has
 been reviewed and the old repository is cleaned separately.

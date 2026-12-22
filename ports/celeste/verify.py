@@ -18,7 +18,7 @@ from build import build
 from media import read_tvc_cas
 from rtvc import parse_rtvc_toml
 
-LIMIT = 0x8000  # the packed data must end below page 2; the assembler checks the rest
+LIMIT = 0xB000  # the packed data is moved to C000H before it is unpacked
 
 if __name__ == "__main__":
     output = build(PORT_ROOT / "build", PORT_ROOT / "dist")

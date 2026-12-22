@@ -183,6 +183,7 @@ FLOORUPD:
 BREAKFLOOR:
         LD (IX+OSTATE),1
         LD (IX+OTIME),15
+        PSFX SFX15
         LD D,(IX+OX)
         LD E,(IX+OY)
         CALL PUFF
@@ -221,6 +222,7 @@ FLOORGONE:
         RET
 .back:  CALL TOUCH              ; not while the player is there
         RET C
+        PSFX SFX7
         LD (IX+OSTATE),0
         CALL FLOORATTR
         SET 0,(HL)
@@ -257,6 +259,7 @@ SPRINGUPD:
         LD (VY),HL
         LD A,(MAXDJ)
         LD (DJUMP),A
+        PSFX SFX8
         LD (IX+OTIME),10
         LD D,(IX+OX)
         LD E,(IX+OY)
@@ -365,7 +368,9 @@ BALLOONUPD:
         LD A,(IX+OBF)
         OR A
         JR Z,SHOWBALLOON
-.pop:   LD A,(MAXDJ)
+.pop:
+        PSFX SFX6
+        LD A,(MAXDJ)
         LD (DJUMP),A
         LD (IX+OSTATE),0
         LD (IX+OTIME),60
@@ -379,7 +384,9 @@ BALLOONUPD:
         JR Z,.back
         DEC (IX+OTIME)
         RET
-.back:  LD (IX+OSTATE),22
+.back:
+        PSFX SFX7
+        LD (IX+OSTATE),22
         JR .puff
 
 ; y = start + sin(offset) * 2

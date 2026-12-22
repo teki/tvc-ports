@@ -141,6 +141,9 @@ KEYUPD: LD A,(KST)
         LD (KST),A
         INC A
         LD (HASKEY),A
+        SFX SFX23
+        LD A,10
+        LD (SFXT),A
         RET
 
 ; "chest.update"
@@ -167,6 +170,9 @@ CHESTUPD:
         DEC (HL)
         RET NZ
         LD (FX),A
+        LD A,20
+        LD (SFXT),A
+        SFX SFX16
         LD A,(CY)
         SUB 4
         LD (FY),A
@@ -228,6 +234,7 @@ BIGSHOW:
         LD DE,1
         CALL SOLID
         RET Z
+        SFX SFX37
         LD HL,0
         LD (VX),HL
         LD (VY),HL
@@ -380,6 +387,7 @@ ORBSHOW:
 .still: CALL ORBXY
         CALL HIT8
         RET NC
+        SFX SFX51
         LD A,10
         LD (FREEZE),A
         LD (SHAKE),A
@@ -432,6 +440,7 @@ MSGSHOW:
         LD (HL),A
         RRCA
         RET C
+        SFX SFX35
         LD B,A                  ; find the place of letter B
         LD HL,MSGTEXT
         LD DE,8*256+96
@@ -537,6 +546,9 @@ FLAGSHOW:
         LD A,1
         LD (FSHOW),A
         LD (FWGONE),A           ; a death has to take it away
+        SFX SFX55
+        LD A,30
+        LD (SFXT),A
         LD HL,0C000H+2*64+16    ; rectfill(32,2,96,31,0)
         LD C,30
 .row:   LD B,33
@@ -569,25 +581,7 @@ FLAGSHOW:
         LD H,0
         CALL PRINTN
         LD DE,50*256+17         ; "draw_time"
-        LD HL,(MINS)
-        LD BC,60
-        LD A,0FFH
-.hour:  INC A
-        OR A
-        SBC HL,BC
-        JR NC,.hour
-        ADD HL,BC
-        PUSH HL
-        CALL PRINT2
-        LD A,COLON
-        CALL PRINTC
-        POP HL
-        LD A,L
-        CALL PRINT2
-        LD A,COLON
-        CALL PRINTC
-        LD A,(SECS)
-        CALL PRINT2
+        CALL PRINTTIME
         LD DE,48*256+24
         LD HL,DEATHTXT
 .txt:   LD A,(HL)
@@ -631,6 +625,26 @@ PRINTN: LD A,D
         RET
 DEATHTXT: DB 68,69,65,84,72,83,58   ; "DEATHS:"
 
+; "draw_time" at D, E
+PRINTTIME:
+        LD HL,(MINS)
+        LD BC,60
+        LD A,0FFH
+.hour:  INC A
+        OR A
+        SBC HL,BC
+        JR NC,.hour
+        ADD HL,BC
+        PUSH HL
+        CALL PRINT2
+        LD A,COLON
+        CALL PRINTC
+        POP HL
+        LD A,L
+        CALL PRINT2
+        LD A,COLON
+        CALL PRINTC
+        LD A,(SECS)
 ; Print A with two digits.
 PRINT2: LD C,ZERO-1
 .tens:  INC C
@@ -674,7 +688,8 @@ PRINTC: PUSH DE
         LD D,A
         RET
 
-; Set the background pixel D, E to TCOL. Keeps BC, DE, HL.
+; Set pixel D, E of the background or, with PLOTP = 20H, of the composed
+; picture to TCOL. Keeps BC, DE, HL.
 PLOT:   PUSH BC
         PUSH HL
         LD A,D
@@ -682,7 +697,10 @@ PLOT:   PUSH BC
         LD B,A
         LD C,E
         SHADOWADDR
-        RES 5,H
+        LD A,(PLOTP)
+        XOR 20H
+        XOR H
+        LD H,A
         LD B,0AAH
         BIT 0,D
         JR Z,.left

@@ -2,11 +2,10 @@
 
 ## Current state
 
-Both rooms are playable on an emulated plain 64K TVC at 256 lines, without
-flicker. The logic runs at the original 30 steps a second with 24.9 pictures;
-T switches to one step a picture for comparison. In the 700 m stress room 38
-of 250 pictures are one TV frame late. The question behind the prototype is answered:
-the full game is feasible on a plain 64K.
+The whole game except music runs on an emulated plain 64K TVC at 256 lines,
+without flicker. The logic runs at the original 30 steps a second with 24.9
+pictures; T switches to one step a picture. Busy rooms have pictures that are
+one TV frame late; see the measurements in the port's notes.
 
 ## Completed
 
@@ -18,6 +17,7 @@ the full game is feasible on a plain 64K.
 - Springs, balloons, and falling floors, drawn into the background.
 - Plain fruit, keys, chests, memorial, big chest, orb with double dash, flag with
   the result, game time, and death count.
+- Step 3: room titles with the time, dark sides at the summit, sound effects.
 - Reference model of the player, objects, and emulator checks.
 
 ## Validation run
@@ -31,5 +31,5 @@ the full game is feasible on a plain 64K.
   first choice).
 - Keep both speeds (decided 2026-12-22); the start screen names the key.
 - Try the 256-line picture on a real TVC.
-- Make room in memory (78 bytes left for the packed data), then step 3: room
-  titles with the time, the dark sides at the summit, and sound.
+- Listen to the sound effects and play from start to end.
+- Decide about music (one voice, about 900 bytes of program space left).
