@@ -3,7 +3,8 @@
 This is the ZX Spectrum 48K to TVC port of Laser Squad.
 
 The port is disk-based. It builds an autorun `LOADER.CAS`, two initial program
-files, one unchanged payload file for each later multi-load, and one matching
+files, one payload file for each later multi-load (original data plus small
+fixes listed in [ERRATA.md](ERRATA.md)), and one matching
 offline-converted native graphics file into a 720 KiB TVC DSK image.
 
 The disk's first file is `INTRO.CAS`, a new TVC intro built from
@@ -36,6 +37,9 @@ The Stardrive and Laser Platoon have mostly new art, so most of their tiles
 are conversions. Seven more
 fan scenarios (Mafia, Blue Planet, Rescue Rangers, The Aliens, Amazones, Coal
 Corp, Biowar) need a modified Russian engine and are not included.
+
+Some scenarios can hang or crash because of faults in their original data.
+[ERRATA.md](ERRATA.md) lists each fault and fix by scenario.
 
 ## Build
 

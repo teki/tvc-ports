@@ -7,6 +7,7 @@
 import argparse
 import importlib.util
 import pathlib
+import re
 import sys
 
 
@@ -81,21 +82,29 @@ def scenario_payloads():
     scenarios = {}
     for scenario_id, (block_index, flag) in TAP_SCENARIOS.items():
         cpc = read_cpc_scenario(cpc_tapes, flag) if flag is not None else None
-        scenarios[scenario_id] = (read_tap_block_data(source_tap, block_index), cpc)
+        payload = fix_computer_loop(scenario_id, read_tap_block_data(source_tap, block_index))
+        if scenario_id == 0x69:
+            payload = fix_step_pointer(payload)
+        scenarios[scenario_id] = (payload, cpc)
     for scenario_id, _title, snapshot in fan_snapshots():
         memory = read_z80_memory(snapshot)
         payload = fix_fan_spawns(scenario_id, memory[SCENARIO_PAYLOAD_ADDR:])
+        payload = fix_computer_loop(scenario_id, payload)
         scenarios[scenario_id] = (payload, None)
     return scenarios
 
 
 # Fan scenario fixes, with the user's approval (notes.md, "Fan scenarios that
 # freeze at high levels"). These units have a one-square start area on a wall,
-# so A2EEH retries forever placing them; the original Spectrum freezes too.
-# Scenario ID: [(unit, row, old column, new column)]; the new square is the
-# nearest floor in the same row.
+# where A2EEH retries forever placing them, or on floor walled in on all sides,
+# where the computer retries forever moving them; the original Spectrum
+# freezes too. Scenario ID: [(unit, row, old column, new column)]; the new
+# square is floor in the same row that connects to the rest of the building.
 FAN_SPAWN_FIXES = {
-    0x6C: [(0x97, 26, 36, 37)],  # Dead City, 1-player levels 3 and 4
+    0x6C: [
+        (0x97, 26, 36, 35),  # Dead City, 1-player levels 3 and 4: on a wall
+        (0x98, 22, 46, 51),  # Dead City, 1-player level 4: walled in
+    ],
     0x6F: [(0x98, 22, 46, 47)],  # The Assassins 2, 1-player level 4
 }
 
@@ -109,6 +118,47 @@ def fix_fan_spawns(scenario_id, payload):
             raise ValueError(f"{scenario_id:02X}H unit {unit:02X}H area changed")
         payload[area + 2] = new_column
     return bytes(payload)
+
+
+# Fix for an endless loop in every scenario's computer-player code, with the
+# user's approval (notes.md, "Computer unit loops at 0 APs"). After turning
+# towards a unit that it still cannot see, the code jumps back to pick a target
+# without testing 5D37H, "this unit is finished":
+#     XOR A / LD (5D62H),A / LD A,(5D59H) / OR A / JP Z,retry
+#     CALL look / LD A,(5D37H) / OR A / JR NZ,next_unit / JP retry
+# JR Z,+4 / NOP in place of JP Z,retry skips the CALL and makes that test.
+COMPUTER_LOOP_CODE = re.compile(
+    rb"\xAF\x32\x62\x5D\x3A\x59\x5D\xB7(?P<jump>\xCA(?P<retry>..))"
+    rb"\xCD..\x3A\x37\x5D\xB7\x20.\xC3(?P=retry)",
+    re.DOTALL,
+)
+COMPUTER_LOOP_FIX = bytes((0x28, 0x04, 0x00))
+
+
+def fix_computer_loop(scenario_id, payload):
+    """Return the payload with COMPUTER_LOOP_FIX applied at its one site."""
+    sites = list(COMPUTER_LOOP_CODE.finditer(payload))
+    if len(sites) != 1:
+        raise ValueError(f"{scenario_id:02X}H has {len(sites)} computer-loop sites")
+    start, end = sites[0].span("jump")
+    return payload[:start] + COMPUTER_LOOP_FIX + payload[end:]
+
+
+# Paradise Valley's step-list pointer, with the user's approval (notes.md,
+# "Computer unit loops at 0 APs"). It is 0000H until a computer unit wanders,
+# and a unit that charges first stores its steps there: ROM on the Spectrum,
+# but the memory-map byte at 0003H on the TVC. Start it at 5C0AH, as BD03H does.
+STEP_POINTER_ADDR = 0xBCE1
+STEP_POINTER_CODE = bytes.fromhex("22e1bccdbc6bc9")  # LD (BCE1H),HL ... RET
+STEP_LIST_ADDR = 0x5C0A
+
+
+def fix_step_pointer(payload):
+    """Return the Paradise Valley payload with its step pointer initialised."""
+    offset = STEP_POINTER_ADDR - SCENARIO_PAYLOAD_ADDR
+    if payload[offset - len(STEP_POINTER_CODE):offset + 2] != STEP_POINTER_CODE + bytes(2):
+        raise ValueError("69H step pointer or the code before it changed")
+    return payload[:offset] + STEP_LIST_ADDR.to_bytes(2, "little") + payload[offset + 2:]
 
 
 def assemble(source, output, *options):

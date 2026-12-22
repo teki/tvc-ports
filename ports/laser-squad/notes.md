@@ -192,7 +192,7 @@ Current files on the image:
 | `LOADER.CAS` | [lasersqd_loader.asm](src/lasersqd_loader.asm) | Autorun BASIC wrapper plus the two-stage assembly disk loader |
 | `LS1.CAS` | [lasersqd_ls_7530_tvc.asm](src/lasersqd_ls_7530_tvc.asm) | Converted first-stage payload loaded to `7530H` |
 | `LS2.CAS` | [lasersqd_lscode_5e28_tvc.asm](src/lasersqd_lscode_5e28_tvc.asm) | Original `LSCODE` payload plus the TVC hardware overlay, loaded to `5E28H` |
-| `L64.CAS`-`L66.CAS` | `LASERSQD.TAP` blocks 6-8 | Scenarios 1-3 loaded unchanged at `B621H-FFFFH` |
+| `L64.CAS`-`L66.CAS` | `LASERSQD.TAP` blocks 6-8 | Scenarios 1-3 loaded at `B621H-FFFFH`, original but for the 3-byte loop fix every `Lxx` file has |
 | `L68.CAS`-`L6B.CAS` | `LASERSQD.TAP` blocks 9-12 | Expansion Kits 1 and 2: Cyber Hordes, Paradise Valley, Stardrive, Laser Platoon |
 | `L6C.CAS`-`L71.CAS` | `B621H-FFFFH` of fan `.z80` snapshots 15-20 | Dead City, Saboteurs, Melter Squad, Assassins 2, Hostile Takeover, Return to the Moonbase |
 | `G64.CAS`-`G71.CAS` | Offline conversion of each scenario's tiles | One native GRAPHICS 4 tile table per scenario, loaded into ordinary U0/U1 RAM |
@@ -306,8 +306,8 @@ first runs the expansion chooser (see Expansion scenarios below), which
 turns it into one of `68H-71H`. The file names are `L` and `G` followed by
 the ID in hex.
 
-Each original payload is stored as one named CAS containing its unchanged
-`49DFH` bytes. The page-0 loader maps U2 and U3 together, then block-reads
+Each original payload is stored as one named CAS containing its `49DFH`
+bytes, changed only by the hang fixes described below. The page-0 loader maps U2 and U3 together, then block-reads
 `09DFH` bytes straight to `B621H-BFFFH`. The remaining `4000H` bytes are read
 in `1000H` chunks at `2880H` and copied to `C000H-FFFFH`. VT-DOS uses the
 64K+ page-0 alias for any device transfer that reaches `C000H`, so the loader
@@ -315,7 +315,7 @@ keeps every read at or below `BFFFH`. The staging area is the low native-glyph
 table: the following `Gxx` read replaces it, and a saved-game load rebuilds it
 from `E8DFH`.
 
-After that unchanged payload succeeds, the selector opens one derived
+After that payload succeeds, the selector opens one derived
 `G64`/`G65`/`G66`/`G68` file. Two reads from that single file place its first
 89 native large glyphs at `2880H-3EBFH` and the remaining 96 at
 `4000H-57FFH`. This uses ordinary 64K CPU RAM and VID0 only, while retaining
@@ -451,13 +451,63 @@ The Assassins 2 keeps the original Assassins' area for unit `98H` (floor
 engine's only differences are its menu text and a TR-DOS loader in place of
 tape save/load, so the scenario data matches the published snapshots.
 
-With the user's approval, `build.py` (`FAN_SPAWN_FIXES`) moves both start
-squares one column right, onto floor in the same row: Dead City `97H` to
-column 37 (tile `01H`) and The Assassins 2 `98H` to column 47 (tile `21H`).
-Neither square is another one-square start area or a 1-player deployment
-tile. Each is a one-byte change to the unit's `IX+1FH`; the build checks
-the original area bytes, and `verify.py` checks that only those bytes
-differ from the snapshots.
+With the user's approval, `build.py` (`FAN_SPAWN_FIXES`) moves these start
+squares onto floor in the same row. Each is a one-byte change to the unit's
+`IX+1FH`; the build checks the original area bytes, and `verify.py` checks
+that only those bytes differ from the snapshots.
+
+| Scenario | Unit | Original column | New column |
+| --- | --- | --- | --- |
+| Dead City | `97H` | 36 (wall) | 35 (tile `6DH`) |
+| Dead City | `98H` | 46 (walled in) | 51 (tile `6DH`) |
+| The Assassins 2 | `98H` | 46 (wall) | 47 (tile `21H`) |
+
+The first fix (2026-12-16) put Dead City `97H` in column 37, which is a closed
+four-square pocket, and missed `98H`. On 2026-12-22 the tester's WinTVC
+monitor showed the game frozen at level 4, turn 1, in the route search
+(`PC=B780H`) for unit `98H` (`IX=D57FH`), start waypoint `B788H`=`20H`, target
+`B789H`=`0EH`. That search ends after 2.07M T-states. The unit's square, row
+22, column 46, has eight impassable neighbours, so the unit finds a route,
+cannot step, spends no APs, and `B942H` starts over forever. Column 48 is
+nearer but is a one-square alcove behind a door, where the unit also hung.
+
+#### Computer unit loops at 0 APs (2026-12-22)
+
+The tester's video showed a Paradise Valley Water Dweller repeating NOT ENOUGH
+ACTION POINTS and its status panel during opportunity fire. This is a bug in
+the original computer-player code, present in all thirteen scenario payloads
+(addresses here are Paradise Valley's). `BA31H` handles a computer unit that
+can be seen: it turns the unit towards the other one (`BD17H`), then tests the
+count of units it sees (`5D59H`). If that is zero, `JP Z,B97AH` at `BA5FH`
+picks a target again without testing `5D37H`, "this unit is finished". With 0
+APs the turn fails, so a unit with no target (`C0A1H`=0) comes straight back
+to `BA31H`, forever. It happens when the last AP moves a unit into view while
+it faces away.
+
+With the user's approval, `build.py` (`COMPUTER_LOOP_FIX`) replaces that
+`JP Z` with `JR Z,+4` / `NOP`, which skips the `CALL BEA2H` and lands on the
+existing `5D37H` test. The build requires exactly one matching site per
+payload, and `verify.py` checks the site's address and that nothing else
+changed. In paired simulated turns the fix changed no finished unit's square
+or APs.
+
+Known and not fixed: a computer unit can still, rarely, stall silently with
+APs left when it has a target but no step to take (2 of about 7,300 simulated
+Paradise Valley turns; 5 of 3,000 for Dead City unit `91H`). It is the
+same retry as the walled-in unit above, but from ordinary squares.
+
+A second fix, also approved, is specific to the TVC (`fix_step_pointer`).
+`BCCCH` (Paradise Valley) stores each step through the
+pointer at `BCE1H`, which is `0000H` in the payload until a computer unit
+first wanders (`BB60H` calls `BD03H`, which sets it to `5C0AH`). A unit whose
+type has behaviour bit 4 set (`98H`-`9AH`, only in Paradise Valley) can charge
+through `BB9BH` and skip that. The writes then go to `0000H` upwards: ROM on
+the Spectrum, but U0 on the TVC, where the second step overwrites the memory
+map byte at `0003H` and the game crashes. Normal play should not get there,
+because on every 1-player level at least two wandering units move before `98H`
+on turn 1. It needs all of them to skip wandering, for example by seeing a
+soldier at once. The build now stores `5C0AH` at `BCE1H` in the payload, and
+`verify.py` checks that only those two bytes differ.
 
 #### Floppy LED (2026-12-16)
 
@@ -1200,7 +1250,7 @@ These are not known blockers for the confirmed playable path. They record
 branches or fidelity work that have not been exhaustively validated:
 
 - Play each expansion beyond deployment. All ten load as built (byte-exact
-  apart from the two `FAN_SPAWN_FIXES` bytes) and reach the player prompt,
+  apart from the `FAN_SPAWN_FIXES`, `COMPUTER_LOOP_FIX` and step-pointer bytes) and reach the player prompt,
   and four were driven to a drawn deployment map; none has been played
   through a turn or to victory.
 - Decide whether to support fan scenarios 8-14, which need their modified
@@ -1563,6 +1613,10 @@ map; the other nine Gxx files are byte-identical.
   options menu, hidden-movement screen and turn changes all ran without a
   freeze. Next step: the tester's WinTVC monitor output (PC and SP at the
   freeze) or a save from just before it.
+- The Cyber Hordes (2026-10-17): a soldier at 0 Constitution stayed standing
+  and could not move. Cause not found. `8229H` marks a dead unit and puts the
+  remains cell `7FH` on the map, so that marking was lost or hit another slot.
+  Next step: a save from that moment.
 - Readying a weapon with CHANGE sets unit bytes `17H` (an object number,
   `2EH` upwards for side 0), `19H` and `23H`-`24H` (object type and
   ammunition); byte `25H` bit 0 is the unit's side, so a test must not write

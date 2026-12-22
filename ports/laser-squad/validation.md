@@ -468,6 +468,34 @@ Return to the Moonbase.
   fire started (the computer never moved into view), so the reported freeze
   is still unreproduced.
 
+## Computer-turn Hangs (2026-12-22)
+
+- SkoolKit's Z80 simulator ran the computer's turn on the original code with
+  drawing, sound, keyboard and the player's fire menu stubbed out: one
+  computer unit, four soldiers nearby, random squares, facings and APs. In
+  Paradise Valley 29 of 6,000 turns looped at 0 APs. With the loop fix none of
+  about 7,300 did, and of about 3,400 turns that finished both ways (with
+  `80B1H`'s use of `R` removed) every unit ended with the same APs and square.
+- Dead City, same method: `98H` hung in 6 of 32 turns from column 46, and
+  `97H` in 5 of 764 from column 37. From columns 51 and 35 all 3,000 turns
+  finished for each. Two rarer silent stalls remain (see notes).
+- rtvc, `64k,tvc12,ex0:vtdos12`, booted from the new disk: each scenario was
+  loaded through EXPANSION, a hanging turn's unit and map state was written to
+  memory, and `B621H` was called with real drawing and sound (the player's
+  fire menu stubbed). Three states per scenario: with the original bytes every
+  one hung, Dead City `98H` retrying `B942H` with APs, square and `B788H`=`20H`
+  unchanged, as in the tester's monitor. With the disk's bytes, and `98H`
+  moved to its new square, all six turns finished.
+- Two of the Paradise Valley states first crashed with either code, because
+  the replay had a single computer unit and `BCE1H` was still `0000H` (see
+  notes). They were rerun with `BCE1H`=`5C0AH`, as normal play leaves it.
+- With `BCE1H`=`5C0AH` built into the payload, the disk was rebuilt and all
+  three Paradise Valley states finished with no pointer set by hand.
+- `uv run verify.py` passed. The three patched CAS hashes did not change.
+
+Still to check by hand: Dead City at level 4 and Paradise Valley played
+through normally.
+
 ## Intro Chaining
 
 On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,

@@ -244,20 +244,47 @@ def check_native_graphics(block_name, scenario, cpc, payload, derived=None):
     return "CPC"
 
 
+# Address of the JP Z that fix_computer_loop replaces, per scenario block.
+EXPECTED_COMPUTER_LOOP_SITES = {
+    0x64: 0xBA2D, 0x65: 0xBA1C, 0x66: 0xBA34, 0x68: 0xBA85, 0x69: 0xBA5F,
+    0x6A: 0xBA30, 0x6B: 0xBA30, 0x6C: 0xBA2D, 0x6D: 0xBA1C, 0x6E: 0xBA2D,
+    0x6F: 0xBA2D, 0x70: 0xBA2D, 0x71: 0xBA1C,
+}
+
+
+def fixed_computer_loop(scenario_id, payload):
+    """Return the payload with the loop fix, checked against its known site."""
+    fixed = laser_build.fix_computer_loop(scenario_id, payload)
+    site = EXPECTED_COMPUTER_LOOP_SITES[scenario_id] - 0xB621
+    if fixed != payload[:site] + b"\x28\x04\x00" + payload[site + 3:]:
+        raise ValueError(f"{scenario_id:02X}H loop fix changed unexpected bytes")
+    return fixed
+
+
 def scenario_sources():
     """Return {block ID: (payload from the original media, source label)}."""
     source_tap = PORT_ROOT / "sources" / "LASERSQD.TAP"
     sources = {
-        scenario_id: (read_tap_block_data(source_tap, block_index), f"TAP block {block_index}")
+        scenario_id: (
+            fixed_computer_loop(scenario_id, read_tap_block_data(source_tap, block_index)),
+            f"TAP block {block_index}",
+        )
         for scenario_id, (block_index, _flag) in laser_build.TAP_SCENARIOS.items()
     }
+    # Paradise Valley's step pointer at BCE1H starts at 5C0AH instead of 0000H.
+    payload, origin = sources[0x69]
+    fixed = laser_build.fix_step_pointer(payload)
+    pointer = 0xBCE1 - 0xB621
+    if fixed != payload[:pointer] + b"\x0A\x5C" + payload[pointer + 2:]:
+        raise ValueError("69H step pointer fix changed unexpected bytes")
+    sources[0x69] = (fixed, origin)
     for scenario_id, _title, snapshot in laser_build.fan_snapshots():
         payload = read_z80_memory(snapshot)[0xB621:]
         fixed = laser_build.fix_fan_spawns(scenario_id, payload)
         changed = sum(a != b for a, b in zip(payload, fixed))
         if changed != len(laser_build.FAN_SPAWN_FIXES.get(scenario_id, ())):
             raise ValueError(f"{snapshot.name} spawn fixes changed {changed} bytes")
-        sources[scenario_id] = (fixed, snapshot.name)
+        sources[scenario_id] = (fixed_computer_loop(scenario_id, fixed), snapshot.name)
     return sources
 
 
