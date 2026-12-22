@@ -18,7 +18,7 @@ SPAWN:  XOR A
         LD (PY),A
         LD A,3
         LD (PSPR),A
-        LD A,1
+        LD A,(MAXDJ)
         LD (DJUMP),A
 ; "create_hair"
 HAIRINIT:
@@ -42,6 +42,9 @@ PLAYERUPD:
         OR A
         JR Z,SPAWNUPD
         DEC A
+        RET NZ
+        LD A,(PAUSE)
+        OR A
         RET NZ
         JP PLAYUPD
 
@@ -78,8 +81,9 @@ SPAWNUPD:
         INC HL
         DJNZ .clear
         INC A
-        LD (DJUMP),A
         LD (PSPR),A
+        LD A,(MAXDJ)
+        LD (DJUMP),A
         LD A,80H
         LD (PRX),A
         LD (PRY),A
@@ -454,7 +458,7 @@ PLAYUPD:
         OR A
         JR Z,.nogr
         LD (HL),6
-        LD A,1
+        LD A,(MAXDJ)
         LD (DJUMP),A
         JR .g1
 .nogr:  LD A,(HL)
@@ -755,7 +759,10 @@ ANIMATE:
         LD A,(PY)               ; next room above the top
         CP 28
         JR NC,.stay
-        LD A,1
+        LD A,(ROOM)
+        CP NROOMS-1
+        JR NC,.stay
+        ADD A,2
         LD (NEXTRM),A
 .stay:  LD A,(ONG)
         LD (WASG),A
@@ -930,6 +937,11 @@ PLAYERDRAW:
         RET Z
         LD IY,S_PL
         LD IX,HAIR
+        CALL HAIRCOL
+        ADD A,A
+        ADD A,A
+        ADD A,A
+        LD (.colour+1),A
         LD B,5
 .hair:  PUSH BC
         PUSH IX
@@ -938,12 +950,10 @@ PLAYERDRAW:
         CP 4
         JR NC,.big
         LD HL,HAIRSPR+4
-.big:   LD A,(DJUMP)
-        DEC A
-        JR Z,.red
-        LD DE,8
+.big:
+.colour: LD DE,0                ; 8 bytes for each colour
         ADD HL,DE
-.red:   LD B,(IX+1)
+        LD B,(IX+1)
         LD C,(IX+3)
         CALL DRAW
         POP IX
@@ -951,12 +961,13 @@ PLAYERDRAW:
         ADD IX,DE
         POP BC
         DJNZ .hair
-        LD A,(DJUMP)
-        DEC A
+        CALL HAIRCOL
+        LD C,A
+        CP 1
         LD A,0
-        JR Z,.red2
+        JR NZ,.red
         LD A,14
-.red2:  LD B,A
+.red:   LD B,A
         LD A,(FLIP)
         OR A
         LD A,B
@@ -975,7 +986,14 @@ PLAYERDRAW:
         ADD HL,DE
         LD A,(PX)
         LD B,A
-        LD A,(PY)
+        LD A,C
+        SUB 2
+        JR C,.ready
+        LD A,HAIRWHITE
+        JR Z,.other
+        LD A,HAIRGREEN
+.other: CALL RECOLOUR
+.ready: LD A,(PY)
         LD C,A
         JP DRAW
 

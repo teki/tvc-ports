@@ -5,9 +5,9 @@ by Maddy Thorson and Noel Berry (PICO-8, 2015) for the TVC. The game logic is
 translated by hand from the Lua in the original cartridge; maps and sprites
 are converted from it at build time.
 
-**Status: two-room prototype**, without sound. It runs on a plain 64K TVC.
-The rooms are 100 m (the first room) and 700 m (ten moving platforms). Leaving
-one at the top leads to the other.
+**Status: all 31 rooms with all their objects**, without sound. It runs on a
+plain 64K TVC. Room titles, the time display, and the last effect at the summit
+are missing. Nobody has played it from start to end yet.
 
 ## Build and run
 
@@ -28,6 +28,8 @@ checks its SHA-256. `rtvc -i` loads and starts the CAS directly.
 | Jump | C | fire |
 | Dash | X | accelerator |
 | Change speed | T | |
+| Previous, next room | B, N | |
+| Start screen | Esc | |
 
 The game starts at the original speed. **T** switches to one logic step per
 picture, which is 17% slower but moves more evenly. The border flashes green

@@ -440,7 +440,7 @@ CLOUDEDGES:
 ; Add every cloud to a freshly drawn room.
 CLOUDFULL:
         CALL OBJPTR
-        LD DE,6
+        LD DE,NPLATAT
         ADD HL,DE
         LD A,(HL)               ; number of platforms
         CP CROWDED
@@ -467,10 +467,14 @@ CLOUDUPD:
         LD A,(NCLOUDS)          ; clouds give way when there is much to draw
         SUB NCLOUD
         LD B,A                  ; 0 = not crowded
+        LD A,(NBAL)
+        CP MANYBAL
+        JR NC,.busy
         LD A,(PUFFS)
         CP BUSY
         LD A,B
         JR C,.calm
+.busy:  LD A,B
         OR A
         RET NZ                  ; crowded and smoke: the clouds wait
         INC A

@@ -307,29 +307,23 @@ FRUITUPD:
         ADD HL,HL
         ADD HL,HL
         ADD HL,DE
+        LD A,L
+        LD (FYF),A
         LD A,(FSTART)
         ADD A,H
         LD (FY),A
-.hit:   LD A,(PST)
-        DEC A
-        RET NZ
-        LD A,(FX)
+.hit:   LD A,(FX)
         LD B,A
-        LD A,(PX)
-        INC A
-        SUB B
-        ADD A,5
-        CP 13
-        RET NC
         LD A,(FY)
-        LD B,A
-        LD A,(PY)
-        ADD A,3
-        SUB B
-        ADD A,4
-        CP 12
+        LD C,A
+        LD A,(FYF)              ; part of a pixel lower: one more row
+        ADD A,0FFH
+        LD A,12
+        ADC A,0
+        LD E,A
+        CALL HITROWS
         RET NC
-        LD A,1
+        LD A,(MAXDJ)
         LD (DJUMP),A
         LD HL,GOTFR
         LD A,(ROOM)
@@ -338,6 +332,14 @@ FRUITUPD:
         LD (HL),1
         XOR A
         LD (FST),A
+        LD A,(FX)               ; "lifeup"
+        SUB 4
+        LD (LUX),A
+        LD A,(FY)
+        SUB 4
+        LD (LUY),A
+        LD A,30
+        LD (LUT),A
         RET
 
 ; HL = "sin" of phase E, signed, 127 = 1
@@ -490,91 +492,29 @@ WALLUPD:
         LD (FSTART),A
         LD HL,0
         LD (FPHASE),HL
-        LD A,2
+        LD A,3
         LD (FST),A
 .tiles: LD BC,(WALLT)           ; show the tiles behind it
         LD A,B
         LD B,C
         LD C,A
-        CALL .cell
+        XOR A                   ; map() does not draw the wall's own tile
+        CALL SETTILE
         INC B
         CALL .cell
         INC C
         CALL .cell
         DEC B
-        CALL .cell
-        LD IY,S_FW              ; have the slot refresh the area
-        LD A,B
-        ADD A,A
-        ADD A,A
-        LD (IY+0),A
-        ADD A,8
-        LD (IY+2),A
-        LD A,C
-        DEC A
-        ADD A,A
-        ADD A,A
-        ADD A,A
-        LD (IY+1),A
-        ADD A,16
-        LD (IY+3),A
-        RET
-.cell:  PUSH BC
-        LD A,(ROOM)
-        ADD A,ROOMS>>8
-        LD H,A
-        LD A,C
+.cell:  LD A,C
         RRCA
         RRCA
         RRCA
         RRCA
         OR B
-        LD E,A
-        LD D,0
-        LD L,ROOMS&0FFH
-        ADD HL,DE
-        LD A,(HL)
-        PUSH BC
-        CALL DRAWCELL
-        POP BC
-        LD A,C                  ; clouds behind the new tile
-        ADD A,A
-        ADD A,0C0H
-        LD H,A
-        LD A,B
-        ADD A,A
-        ADD A,A
         LD L,A
-        LD B,CLOUDT>>8
-        LD E,8
-.row:   LD D,4
-.col:   LD A,H
-        XOR 0A0H
-        LD H,A
+        LD H,MAPBUF>>8
         LD A,(HL)
-        OR A
-        LD A,H
-        JR Z,.none
-        XOR 0A0H
-        LD H,A
-        LD C,(HL)
-        LD A,(BC)
-        LD (HL),A
-        JR .step
-.none:  XOR 0A0H
-        LD H,A
-.step:  INC HL
-        DEC D
-        JR NZ,.col
-        LD A,L
-        ADD A,60
-        LD L,A
-        JR NC,.same
-        INC H
-.same:  DEC E
-        JR NZ,.row
-        POP BC
-        RET
+        JP SETTILE
 
 ; "init_object(smoke,x,y)": D, E = biased x, y
 PUFF:   LD A,(NPLAT)            ; half as many in a crowded room
@@ -687,7 +627,10 @@ SMOKEDRAW:
         RET
 
 ; "kill_player"
-KILL:   LD A,2
+KILL:   LD HL,(DEATHS)
+        INC HL
+        LD (DEATHS),HL
+        LD A,2
         LD (PST),A
         LD A,10
         LD (SHAKE),A

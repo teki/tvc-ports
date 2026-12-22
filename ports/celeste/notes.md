@@ -23,12 +23,30 @@ for clouds, which lets the code tell cloud pixels from tile pixels.
 | Address | Use |
 | --- | --- |
 | `0038H` | interrupt handler, counts TV frames |
-| `0100H-18FFH` | lookup tables, variables, stack |
-| `19EFH-5ADCH` | program and graphics (two rooms) |
+| `0100H-18FFH` | lookup tables, variables, current room, stack |
+| `19EFH-6828H` | program and graphics |
+| `6829H-7FB1H` | packed U2 contents, not needed after the start |
 | `7000H-7FFFH` | cloud coverage: a count per byte column and pair of rows |
-| `8000H-BFFFH` | video RAM |
+| `8000H-BFFFH` | video RAM; behind it in U2: rooms, object lists, tiles, start screen (to `AE9AH`) |
 | `C000H-DFFFH` | background: tiles and clouds, 64 bytes x 128 rows |
 | `E000H-FFFFH` | composed picture: background and objects |
+
+The packed data may extend to `7FFFH` and is 78 bytes short of it, so the next
+addition to the program has to make room first (compiled sprites are the
+largest part that can shrink). It overlaps the cloud coverage, since that is only
+used after the start. `pack.py` describes the format. All rooms and tiles go
+through one stream, so rooms share their repeating parts: 10.9 KB become
+5.4 KB. The start screen is packed inside it once more and is unpacked to
+`C000H` when shown. U2 takes the place of the video RAM only while a room is
+loaded or a tile is drawn.
+
+## Start screen
+
+`title.py` composes it at build time from the original logo (room 31), a 3 x 5
+font drawn for this project, credits, and the controls. The original shows
+"matt thorson" and "x+c"; the credit here uses the name Maddy Thorson. The TVC
+has no palette in 16-colour mode, so the start flash repaints the picture in
+white three times.
 
 ## One picture
 
@@ -50,6 +68,37 @@ screen buffer. A moving object can still tear when the beam crosses the copy.
 Sprites are stored for both half-byte positions. Except for the player's, they
 also exist as code that is used when the sprite is not clipped.
 
+## Springs, balloons, and falling floors
+
+These rarely change, so they are drawn into the background and cost nothing to
+show (`src/blocks.asm`). A change redraws the tile cells, puts the clouds back
+from the coverage counts, and notes the area in `DIRTY`; `DRAWALL` copies it
+to the composed picture and the next blit to the screen. A falling floor is
+solid through bit 0 of its tile attribute, so the collision code has no extra
+case. `OBJS` keeps the original's object order (by column, then row, before
+the player), which decides what happens within one step.
+
+A balloon can cover 18 rows of its column. `STRIPS` keeps the clean tiles
+behind each one. No balloon in the cartridge overlaps a spring or a floor.
+
+## Keys, chests, memorial, orb, and flag
+
+A room has at most one of each, so `src/items.asm` keeps them in variables.
+Keys, chests, the orb, and the flag are sprites. The big chest, the memorial's
+text, and the flag's result are drawn into the background. A death after the
+big chest or the flag loads the room again to restore it.
+
+The original makes some updates while it draws, and does not draw while the
+game is frozen. `ITEMSHOW` holds these. A fruit from a chest or the breaking
+wall comes after the player in the object list, all others before
+(`FST` = 3 or 2).
+
+The skip keys set the number of dashes: two above 2200 m, where the orb is,
+and one up to there.
+
+With two dashes the hair is white and green. `RECOLOUR` makes these player
+images from the red ones when it draws them.
+
 ## Game speed
 
 The original logic runs 30 times a second. Its constants are not rescaled for
@@ -69,10 +118,20 @@ steps a picture). Snow and clouds move once a picture, 1.2 times as far.
 
 | Room | Speed | Steps/s | Mean T-states | Maximum | Late pictures |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 100 m | original | 29.8 | 116,446 | 174,545 | 11 |
-| 100 m | slower | 24.8 | 105,512 | 141,507 | 1 |
-| 700 m | original | 29.9 | 127,991 | 207,325 | 38 |
-| 700 m | slower | 24.3 | 119,919 | 198,211 | 12 |
+| 100 m | original | 29.8 | 114,853 | 165,754 | 8 |
+| 100 m | slower | 24.8 | 107,751 | 145,403 | 1 |
+| 400 m (12 falling floors) | original | 29.8 | 128,914 | 179,624 | 39 |
+| 700 m (10 platforms) | original | 29.9 | 129,747 | 204,327 | 36 |
+| 700 m | slower | 24.7 | 116,180 | 197,329 | 4 |
+| 1500 m (floors, spring, balloon) | original | 29.8 | 132,273 | 202,469 | 41 |
+| 2100 m (6 balloons, spring) | original | 29.9 | 131,367 | 246,542 | 49 |
+
+Random input takes another course after each change to the program, so the
+counts of late pictures vary between builds.
+
+With the player standing still, the rooms take 106,000-132,000 T-states a
+picture, except 700 m with 140,000. Special scenes: 146,000 while the memorial's
+text appears, 171,000 with the big chest's rays, 151,000 with the orb.
 
 A single picture over 125,600 does no harm: the next one starts at once and
 catches up. A late picture means that one picture lasted three TV frames.
@@ -87,8 +146,8 @@ hair 12,000 to draw, one smoke puff 4,500, one moving platform 4,000-5,000.
   every fifth picture moves things twice as far.
 - Speeds and remainders are 8.8 fixed point instead of 16.16. A step that ends
   next to a rounding point can move the player one step earlier or later than
-  in the original, by up to two pixels. In nine random runs this happened at
-  most once per run.
+  in the original, by up to two pixels. In 27 rooms with random input this
+  happened at most twice per run.
 - Cloud edges move in steps of two pixels, and cloud rows and heights are even.
 - With two or more smoke puffs on the screen, each cloud moves in every second
   update, twice as far.
@@ -97,14 +156,22 @@ hair 12,000 to draw, one smoke puff 4,500, one moving platform 4,000-5,000.
   most 4 smoke puffs are kept instead of 8.
 - A platform that does not move in an update is not redrawn, so a passing
   snowflake can leave a gap in it for an update or two.
+- In a room with three or more balloons the clouds also move in every second
+  update. A balloon's string changes only when the balloon moves by a pixel,
+  and one balloon moves per picture, so some move a picture or two late. Their
+  collision box is always exact.
+- Falling floors and the big chest are filled with black, not dark blue, which is reserved for
+  clouds.
+- While the big chest opens, the border flashes instead of the background.
+  After it the clouds stay blue and the background black (pink and dark purple
+  in the original).
+- The rays from the big chest: at most 12 at a time.
+- The memorial's text disappears from left to right in eight steps.
+- At the summit the picture does not get narrower around the player yet.
 - Large snowflakes are aligned to two pixels. Smoke is not flipped vertically.
 - Screen shake is horizontal only, by two pixels (CRTC R2).
 - Death particles have two sizes instead of shrinking gradually.
 
 ## Not done yet
 
-- The other 29 rooms and their objects: springs, balloons, falling floors,
-  keys, chests, the message, the big chest, the orb, and the flag.
-- Title screen, room title, timer, "1000" after a fruit, ending, and sound.
-- Rooms are stored unpacked (256 bytes each). All 32 take about 3.5 KB with
-  zlib.
+- Room title with the time, the dark sides at the summit, and sound.

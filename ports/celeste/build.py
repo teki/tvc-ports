@@ -22,7 +22,7 @@ def build(build_dir: Path, dist_dir: Path) -> Path:
     build_dir.mkdir(parents=True, exist_ok=True)
     dist_dir.mkdir(parents=True, exist_ok=True)
     converter = Converter(
-        acquire_cart(), settings["graphics"]["palette"], settings["prototype"]["rooms"]
+        acquire_cart(), settings["graphics"]["palette"], range(settings["game"]["rooms"])
     )
     (build_dir / "data.inc").write_text(converter.convert(), encoding="ascii")
     (build_dir / "blit.inc").write_text(blit_loops(), encoding="ascii")

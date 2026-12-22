@@ -14,17 +14,22 @@ the full game is feasible on a plain 64K.
   verification.
 - Renderer, clouds, snow, player, hair, spawn, death, platforms, flying fruit,
   breaking wall, smoke, shake, and freeze.
-- Reference model of the player and emulator checks.
+- All 31 rooms in U2, skip keys, and a start screen with controls and credits.
+- Springs, balloons, and falling floors, drawn into the background.
+- Plain fruit, keys, chests, memorial, big chest, orb with double dash, flag with
+  the result, game time, and death count.
+- Reference model of the player, objects, and emulator checks.
 
 ## Validation run
 
-- `uv run verify.py` on 2026-12-22: all path and picture checks pass. See
+- `uv run verify.py` on 2026-12-22: all checks pass. See
   [validation](../../ports/celeste/validation.md) for what is not covered.
 
 ## Next steps
 
 - Play test: controls, both speeds, and palette (the purple rock is a
   first choice).
-- Keep both speeds (decided 2026-12-22); offer the choice on the title screen too.
+- Keep both speeds (decided 2026-12-22); the start screen names the key.
 - Try the 256-line picture on a real TVC.
-- Full game: remaining objects, room packing, title, ending, sound.
+- Make room in memory (78 bytes left for the packed data), then step 3: room
+  titles with the time, the dark sides at the summit, and sound.

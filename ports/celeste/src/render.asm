@@ -34,19 +34,15 @@ STILL:  LD A,IYL
 .no:    XOR A
         RET
 
-; B = slots to look at. The last ones are only used after a death or when the
-; fake wall breaks.
+; B = slots to look at. The last ones are only used after a death.
 SLOTCOUNT:
         LD B,NSLOT
         LD A,(DELAYR)
         LD C,A
-        LD A,(FWGONE)
-        OR C
-        LD C,A
         LD A,(S_DP+2)           ; the last particles still have to go
         OR C
         RET NZ
-        LD B,NSLOT-9
+        LD B,NSLOT-8
         RET
 
 ; Restore everything drawn in the last update from the background.
@@ -82,6 +78,7 @@ ERASEALL:
 
 ; Copy everything that changed to the screen.
 BLITALL:
+        CALL DIRTYBLIT
         LD IY,SLOTS
         CALL SLOTCOUNT
 .slot:  LD A,(IY+2)

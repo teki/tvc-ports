@@ -49,7 +49,45 @@ TABLES: LD L,0
         JR NZ,.sine
         RET
 
-; A = prototype room index. "load_room"
+; Unpack HL to DE. The format is described in pack.py.
+UNPACK: LD A,80H
+.lit:   LDI
+.next:  CALL .bit
+        JR NC,.lit
+        CALL .gamma             ; offset
+        BIT 6,C
+        RET NZ                  ; end
+        DEC C
+        LD B,C
+        LD C,(HL)
+        INC HL
+        PUSH BC
+        CALL .gamma
+        INC BC                  ; length
+        EX (SP),HL
+        PUSH DE
+        EX DE,HL
+        OR A
+        SBC HL,DE
+        POP DE
+        LDIR
+        POP HL
+        JR .next
+.gamma: LD BC,1
+.more:  CALL .bit
+        RET C
+        CALL .bit
+        RL C
+        RL B
+        JR .more
+.bit:   ADD A,A
+        RET NZ
+        LD A,(HL)
+        INC HL
+        ADC A,A
+        RET
+
+; A = room index. "load_room"
 LOADROOM:
         LD (ROOM),A
         LD HL,ATTR              ; border tiles have no attributes
@@ -57,10 +95,31 @@ LOADROOM:
         LD BC,03FFH
         LD (HL),0
         LDIR
+        LD A,MAPU2              ; the room's tiles and objects
+        OUT (02H),A
+        LD A,(ROOM)
+        LD L,A
+        LD H,0
+        ADD HL,HL
+        LD DE,ROOMOBJ
+        ADD HL,DE
+        LD E,(HL)
+        INC HL
+        LD D,(HL)
+        EX DE,HL
+        LD DE,OBJBUF
+        LD BC,64
+        LDIR
         LD A,(ROOM)
         ADD A,ROOMS>>8
-        LD D,A
-        LD E,ROOMS&0FFH
+        LD H,A
+        LD L,ROOMS&0FFH
+        LD DE,MAPBUF
+        LD BC,256
+        LDIR
+        LD A,MAPVID
+        OUT (02H),A
+        LD DE,MAPBUF
         LD HL,ATTR+4*32+4
         LD C,0                  ; row
 .row:   LD B,0                  ; column
@@ -139,6 +198,29 @@ LOADROOM:
         LD A,80
         CALL .cell
 .nowall:
+        XOR A
+        LD (MIDX),A             ; the memorial's text is gone
+        LD (MWCOL),A
+        LD HL,(OBJBUF+NPLATAT-3)  ; the big chest too is background
+        LD A,L
+        CP 96
+        JR NZ,.nobig
+        LD HL,(OBJBUF+NPLATAT-2)
+        LD (SPX),HL
+        CALL SPCELL
+        LD A,96
+        CALL .cell
+        INC B
+        LD A,97
+        CALL .cell
+        INC C
+        LD A,113
+        CALL .cell
+        DEC B
+        LD A,112
+        CALL .cell
+.nobig:
+        CALL OBJLOAD
         LD HL,0C000H
         LD DE,0E000H
         LD BC,2000H
@@ -160,9 +242,7 @@ LOADROOM:
         DJNZ .slot
         CALL SNOWFORGET
         CALL CLOUDFULL
-        LD BC,0
-        LD DE,4080H
-        CALL BLITRECT
+        CALL SHOWALL
         CALL ROOMOBJS
         XOR A
         LD (PENDING),A
@@ -175,16 +255,7 @@ LOADROOM:
         RET
 
 ; HL = object list of the current room
-OBJPTR: LD A,(ROOM)
-        ADD A,A
-        LD E,A
-        LD D,0
-        LD HL,ROOMOBJ
-        ADD HL,DE
-        LD A,(HL)
-        INC HL
-        LD H,(HL)
-        LD L,A
+OBJPTR: LD HL,OBJBUF
         RET
 
 ; Reset the objects without redrawing the tiles.
@@ -200,6 +271,7 @@ ROOMOBJS:
 .smk:   LD (HL),A
         ADD HL,DE
         DJNZ .smk
+        CALL OBJRESET
         CALL OBJPTR
         LD A,(HL)
         LD (SPAWNX),A
@@ -221,23 +293,31 @@ ROOMOBJS:
         LD L,A
         LD A,(HL)
         POP HL
+        INC HL                  ; the wall was handled by LOADROOM
+        INC HL
+        PUSH AF
+        CALL ITEMRESET
+        POP AF
         OR A
         LD A,0
+        LD (FYF),A
         JR NZ,.nofr
-        LD A,(FX)
-        OR A
-        JR Z,.nofr
-        LD A,1
+        LD A,(FKIND)
 .nofr:  LD (FST),A
         XOR A
         LD (FFLY),A
         LD (FVY),A
         LD (FVY+1),A
+        LD (FPHASE),A
         LD A,80H
         LD (FRY),A
         LD (FPHASE+1),A         ; step = 0.5
-        INC HL
-        INC HL
+        LD A,(FST)
+        CP 2
+        JR NZ,.fly
+        XOR A
+        LD (FPHASE+1),A         ; "fruit": off = 0
+.fly:
         LD A,(HL)
         INC HL
         LD (NPLAT),A
@@ -339,7 +419,9 @@ DRAWCELL:
         ADD HL,HL
         LD BC,TILES
         ADD HL,BC
-.go:    LD A,8
+.go:    LD A,MAPU2              ; the tiles are in U2
+        OUT (02H),A
+        LD A,8
 .row:   LDI
         LDI
         LDI
@@ -350,6 +432,8 @@ DRAWCELL:
         EX DE,HL
         DEC A
         JR NZ,.row
+        LD A,MAPVID
+        OUT (02H),A
         RET
 BLANK:  DS 32
 NOSLOT: DB 0,0,0,0, 0FFH,0FFH,0,0

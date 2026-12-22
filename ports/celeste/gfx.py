@@ -4,9 +4,22 @@ from __future__ import annotations
 
 import math
 
+from pack import pack
+from title import FONT, title_pixels
+
 # Attribute bits used by the collision code (see src/player.asm).
 SPIKE_BITS = {59: 0x08, 17: 0x20, 27: 0x40, 43: 0x80}
+EXTRA_BITS = {**SPIKE_BITS, 23: 0x01}  # a falling floor starts solid
 FAKE_WALL = (64, 65, 80, 81)
+BIG_CHEST = (96, 97, 112, 113)
+PLATFORMS_AT = 14  # where the platforms start in an object list
+MESSAGE = "-- CELESTE MOUNTAIN --#THIS MEMORIAL TO THOSE# PERISHED ON THE CLIMB"
+SPRING, BALLOON, FALL_FLOOR = 18, 22, 23
+BLOCKS = (18, 19, 23, 24, 25)  # springs and falling floors in all states
+STRINGS = (13, 14, 15)
+BLACK = 8  # the TVC's second black: opaque, for tiles in the cloud colour
+BANK = 0x8000  # rooms, object lists, and tiles live in U2, seen in page 2
+OBJECT_LIST = 64  # bytes copied when a room is loaded (OBJBUF)
 
 
 def pixel_pair(left: int, right: int) -> int:
@@ -104,7 +117,9 @@ class Converter:
         return [[value if c == "#" else 0 for c in row] for row in text.split()]
 
     def objects(self, room):
-        spawn = platforms = fruit = wall = None
+        spawn = fruit = wall = None
+        key = chest = (0, 0)
+        special = (0, 0, 0)
         platforms = []
         for x in range(16):  # same order as load_room()
             for y in range(16):
@@ -113,41 +128,109 @@ class Converter:
                     spawn = (x * 8 + 32, y * 8 + 32)
                 elif tile in (11, 12):
                     platforms.append((x * 8 - 4 + 32, y * 8 + 32, 0x80 if tile == 11 else 0))
-                elif tile == 28:
-                    fruit = (x * 8 + 32, y * 8 + 32)
+                elif tile in (26, 28):
+                    fruit = (x * 8 + 32, y * 8 + 32, 1 if tile == 28 else 2)
+                elif tile == 8:
+                    key = (x * 8 + 32, y * 8 + 32)
+                elif tile == 20:
+                    chest = (x * 8 - 4 + 32, y * 8 + 32)
+                elif tile in (86, 96, 118):
+                    special = (tile, x * 8 + 32, y * 8 + 32)
                 elif tile == 64:
                     wall = (x, y)
-        return spawn, platforms, fruit or (0, 0), wall or (255, 255)
+        blocks = [
+            (tile, x * 8 + 32, y * 8 + 32)
+            for x in range(16) for y in range(16)
+            for tile in [self.cart.room(room)[y * 16 + x]]
+            if tile in (SPRING, BALLOON, FALL_FLOOR)
+        ]
+        if len(blocks) > 16 or sum(b[0] == BALLOON for b in blocks) > 6:
+            raise ValueError(f"room {room} has too many springs, balloons, or floors")
+        # The key order of ITEMRESET in src/items.asm.
+        items = (*(fruit or (0, 0, 0))[2:], *key, *chest, *special)
+        return spawn, platforms, (fruit or (0, 0))[:2], wall or (255, 255), items, blocks
+
+    def tile(self, number) -> list[list[int]]:
+        """TVC colours of a tile that becomes part of the background."""
+        rows = self.sprite(number)
+        if number in (23, 24, 25, *BIG_CHEST):
+            rows = [[BLACK if v == 1 else v for v in row] for row in rows]
+        if any(v == 1 for row in rows for v in row):
+            raise ValueError(f"tile {number} uses the reserved cloud colour")
+        return rows
+
+    def bank(self, maps, used) -> tuple[bytes, dict[str, int]]:
+        """Return the contents of U2 and the addresses in it."""
+        data = bytearray().join(maps)
+        lists = []
+        for room in self.rooms:
+            spawn, platforms, fruit, wall, items, blocks = self.objects(room)
+            values = [*spawn, *fruit, *wall, *items]
+            if len(values) != PLATFORMS_AT:
+                raise ValueError("wrong object list")
+            values.append(len(platforms))
+            values += [v for platform in platforms for v in platform]
+            values += [len(blocks), *(v for block in blocks for v in block)]
+            if len(values) > OBJECT_LIST:
+                raise ValueError(f"room {room} has too many objects")
+            lists.append(bytes(values))
+        addresses = {"ROOMS": BANK, "ROOMOBJ": BANK + len(data)}
+        place = BANK + len(data) + 2 * len(lists)
+        for values in lists:
+            data += place.to_bytes(2, "little")
+            place += len(values)
+        data += b"".join(lists)
+        addresses["TILES"] = BANK + len(data)
+        for tile in used:
+            for row in self.tile(tile):
+                data += bytes(pixel_pair(row[x], row[x + 1]) for x in range(0, 8, 2))
+        addresses["BALLOONT"] = addresses["TILES"] + 32 * used.index(BALLOON)
+        addresses["STRINGT"] = addresses["TILES"] + 32 * used.index(STRINGS[0])
+        addresses["TITLEPIC"] = BANK + len(data)  # packed twice, but it stays small
+        data += pack(bytes(
+            pixel_pair(self.palette[row[x]], self.palette[row[x + 1]])
+            for row in title_pixels(self.cart) for x in range(0, 128, 2)
+        ))
+        if len(data) > 0x4000:
+            raise ValueError("U2 is full")
+        addresses["BANKEND"] = BANK + len(data)
+        return bytes(data), addresses
 
     def convert(self) -> str:
         cart, emit = self.cart, self.lines
         maps = [cart.room(room) for room in self.rooms]
         # map() only draws tiles with a layer flag; flag 0 marks object tiles.
-        used = sorted({t for m in maps for t in m if cart.flags[t] & 0x0E} | set(FAKE_WALL))
+        used = sorted(
+            {t for m in maps for t in m if cart.flags[t] & 0x0E}
+            | {*FAKE_WALL, *BIG_CHEST, *BLOCKS, *STRINGS, BALLOON}
+        )
         index = [0] * 256
-        self.label("TILES")
         for i, tile in enumerate(used):
-            index[tile] = i + 1
-            rows = self.sprite(tile)
-            if any(v == 1 for row in rows for v in row):
-                raise ValueError(f"tile {tile} uses the reserved cloud colour")
-            for row in rows:
-                emit += _db(pixel_pair(row[x], row[x + 1]) for x in range(0, 8, 2))
+            if tile not in (*STRINGS, BALLOON):  # not drawn as map tiles
+                index[tile] = i + 1
+        bank, addresses = self.bank(maps, used)
+        emit += [f"{name} EQU {address}" for name, address in addresses.items()]
+        emit.append(f"NROOMS EQU {len(maps)}")
+        emit.append(f"NPLATAT EQU {PLATFORMS_AT}")
+        emit.append(f"MSGLEN EQU {len(MESSAGE)}")
+        emit.append(f"BLACK2 EQU {pixel_pair(BLACK, BLACK)}")
+        for name, colour in (("RED", 8), ("WHITE", 7), ("GREEN", 11)):
+            value = self.palette[colour]
+            emit.append(f"HAIR{name} EQU {pixel_pair(value, value)}")
+        reds = {c for n in range(1, 8) for row in cart.sprite(n) for c in row
+                if self.palette[c] == self.palette[8]}
+        if reds != {8}:
+            raise ValueError("the hair colour is not unique in the player's sprites")
+        self.label("MSGTEXT")
+        emit += _db(MESSAGE.encode())
+        self.label("GLYPHS")  # from "-" to "Z": 15 dots, first in the high bit
+        for code in range(ord("-"), ord("Z") + 1):
+            dots = FONT.get(chr(code), "").replace(" ", "")
+            emit.append(f"        DW {sum(1 << 15 - i for i, d in enumerate(dots) if d == '#')}")
         self.label("TILEIDX")
         emit += _db(index)
         self.label("TILEATTR")
-        emit += _db(f & 0x13 | SPIKE_BITS.get(t, 0) for t, f in enumerate(cart.flags))
-        self.label("ROOMS")
-        for tiles in maps:
-            emit += _db(tiles)
-        self.label("ROOMOBJ")
-        emit.append("        DW " + ",".join(f"OBJ{i}" for i in range(len(maps))))
-        for i, room in enumerate(self.rooms):
-            spawn, platforms, fruit, wall = self.objects(room)
-            self.label(f"OBJ{i}")
-            emit += _db((*spawn, *fruit, *wall, len(platforms)))
-            for platform in platforms:
-                emit += _db(platform)
+        emit += _db(f & 0x13 | EXTRA_BITS.get(t, 0) for t, f in enumerate(cart.flags))
 
         player = [
             (self.sprite(n, flip, {8: 12} if blue else None), 0, 0)
@@ -156,7 +239,7 @@ class Converter:
         self.table("PLSPR", player, compiled=False)
         big, small = ".###. ##### ##### ##### .###.", ".#. ### .#."
         self.table("HAIRSPR", [
-            image for colour in (8, 12)
+            image for colour in (8, 12, 7, 11)
             for image in ((self.shape(big, colour), -2, -2), (self.shape(small, colour), -1, -1))
         ])
         self.table("SMKSPR", [
@@ -172,8 +255,22 @@ class Converter:
             (self.shape(shape, colour), offset, offset)
             for shape, offset in (("## ##", 0), ("##### " * 5, -2)) for colour in (14, 15)
         ])
+        self.table("KEYSPR", [
+            (self.sprite(n, flip), 0, 0) for flip in (False, True) for n in (8, 9, 10)
+        ], compiled=False)
+        self.table("CHESTSPR", [(self.sprite(20), 0, 0)], compiled=False)
+        self.table("FLAGSPR", [(self.sprite(n), 0, 0) for n in (118, 119, 120)], compiled=False)
+        self.table("ORBSPR", [(self.sprite(102), 0, 0)], compiled=False)
+        self.table("DOTSPR", [(self.shape(".#. ### .#.", 7), -1, -1)], compiled=False)
+        rows = [" ".join(FONT[c].split()[y] for c in "1000").replace(" ", ".") for y in range(5)]
+        self.table("LIFESPR", [
+            (self.shape(" ".join(rows), colour), 0, 0) for colour in (7, 8)
+        ], compiled=False)
         self.label("SINT")  # PICO-8 sin() is inverted
         emit += _db(round(-127 * math.sin(i * math.pi / 128)) for i in range(256))
+        # Last, because it may lie where the clouds are counted later.
+        self.label("PACKED")
+        emit += _db(pack(bank))
         return "\n".join(emit) + "\n"
 
 

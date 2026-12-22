@@ -1,13 +1,12 @@
-"""Reference model of the player, straight from the cartridge's Lua.
+"""Reference model of the player and objects, from the cartridge's Lua.
 
-Only what decides the player's position: "player", "player_spawn", obj.move,
-and the tile and spike tests. Rooms with platforms, springs, or balloons are
-not modelled.
+Moving platforms and breaking the fake wall are not modelled. Sines are as
+coarse as the game's table; random values are taken from the game.
 """
 
 from __future__ import annotations
 
-from math import floor
+from math import floor, pi, sin
 
 from emulator import DASH, DOWN, JUMP, LEFT, RIGHT, UP
 
@@ -22,9 +21,26 @@ def sign(value):
     return (value > 0) - (value < 0)
 
 
+class Block:
+    """A spring (18), balloon (22), or falling floor (23)."""
+
+    def __init__(self, tile, x, y):
+        self.tile, self.x, self.y = tile, x, y
+        self.state = 0 if tile == 23 else tile  # "state" of floors, else "spr"
+        self.time = self.hide_in = self.hide_for = 0
+        self.phase = 0  # of a balloon, in 1/65536; random, so taken from the game
+
+    def fields(self):
+        # The game keeps the timer of a hidden floor at 1 while the player is
+        # in its place; here, as in the original, it runs on.
+        time = max(self.time, 1) if self.tile == 23 and self.state == 2 else self.time
+        return self.state, time, self.hide_in, self.hide_for
+
+
 class Model:
-    def __init__(self, cart, room):
+    def __init__(self, cart, room, max_djump=1):
         self.tiles, self.flags = cart.room(room), cart.flags
+        self.max_djump = max_djump
         wall = self.tiles.find(64)
         self.wall = (wall % 16 * 8, wall // 16 * 8) if wall >= 0 else None
         spawn = self.tiles.index(1)
@@ -33,13 +49,18 @@ class Model:
         self.state, self.delay, self.spawning = 0, 0, True
         self.freeze, self.dead, self.has_left = 0, False, False
         self.flip = False
+        self.blocks = [
+            Block(self.tiles[y * 16 + x], x * 8, y * 8)
+            for x in range(16) for y in range(16) if self.tiles[y * 16 + x] in (18, 22, 23)
+        ]
+        self.load_items()
         self.start_playing()
 
     def start_playing(self):
         self.p_jump = self.p_dash = False
         self.grace = self.jbuffer = self.dash_time = 0
         self.dash_effect = 0
-        self.djump = 1
+        self.djump = self.max_djump
         self.rx = self.ry = 0
 
     def tiles_under(self, ox, oy):
@@ -51,11 +72,183 @@ class Model:
     def solid(self, ox, oy):
         if any(self.flags[t] & 1 for t in self.tiles_under(ox, oy)):
             return True
+        if any(b.tile == 23 and b.state != 2 and self.touches(b, ox, oy) for b in self.blocks):
+            return True
         if self.wall:
             x, y = self.x + 1 + ox, self.y + 3 + oy
             wx, wy = self.wall
             return wx + 16 > x and wy + 16 > y and wx < x + 6 and wy < y + 5
         return False
+
+    def touches(self, block, ox=0, oy=0, y=None, grow=0):
+        """The player, moved by ox, oy, overlaps the block."""
+        x, top = self.x + 1 + ox, self.y + 3 + oy
+        y = block.y if y is None else y
+        return (block.x + 8 + grow > x and y + 8 + grow > top
+                and block.x - grow < x + 6 and y - grow < top + 5)
+
+    def break_floor(self, floor_):
+        if floor_.state == 0:
+            floor_.state, floor_.time = 1, 15
+            for b in self.blocks:
+                if b.tile == 18 and (b.x, b.y) == (floor_.x, floor_.y - 8):
+                    b.hide_in = 15
+
+    def update_block(self, b):
+        there = not self.spawning and not self.dead
+        if b.tile == 23:
+            if b.state == 0:
+                if there and any(self.touches(b, *o) for o in ((0, 1), (1, 0), (-1, 0))):
+                    self.break_floor(b)
+            elif b.state == 1:
+                b.time -= 1
+                if b.time <= 0:
+                    b.state, b.time = 2, 60
+            else:
+                b.time -= 1
+                if b.time <= 0 and not (there and self.touches(b)):
+                    b.state, b.time = 0, 0
+        elif b.tile == 22:
+            if b.state:
+                b.phase = (b.phase + 655) % 65536
+                # as fine as the game's sine table; "sin" is inverted
+                wave = round(-127 * sin((b.phase >> 8) * pi / 128)) / 64
+                if there and self.djump < self.max_djump and self.touches(b, y=b.y + wave, grow=1):
+                    self.djump, b.state, b.time = self.max_djump, 0, 60
+            elif b.time > 0:
+                b.time -= 1
+            else:
+                b.state = 22
+        else:
+            if b.hide_for > 0:
+                b.hide_for -= 1
+                if b.hide_for <= 0:
+                    b.state, b.time = 18, 0
+            elif b.state == 18:
+                if there and self.touches(b) and self.vy >= 0:
+                    b.state, b.time = 19, 10
+                    self.y, self.vx, self.vy, self.djump = b.y - 4, self.vx * 0.2, -3, self.max_djump
+                    for other in self.blocks:
+                        if other.tile == 23 and (other.x, other.y) == (b.x, b.y + 8):
+                            self.break_floor(other)
+            elif b.time > 0:
+                b.time -= 1
+                if b.time <= 0:
+                    b.state = 18
+            if b.hide_in > 0:
+                b.hide_in -= 1
+                if b.hide_in <= 0:
+                    b.hide_for, b.state = 60, 0
+
+    def load_items(self):
+        def find(tile, dx=0):
+            place = self.tiles.find(tile)
+            return (place % 16 * 8 + dx, place // 16 * 8) if place >= 0 else None
+
+        self.has_dashed = self.fruit_late = False
+        self.fruit, self.phase, self.fly = 0, 0, False
+        for kind, tile in ((1, 28), (2, 26)):
+            if find(tile):
+                self.fruit, (self.fruit_x, self.fruit_y) = kind, find(tile)
+                self.fruit_start = self.fruit_y
+                self.phase = 0x8000 if kind == 1 else 0
+        self.fruit_v = self.fruit_r = 0
+        self.got = False
+        self.key, self.chest = find(8), find(20, -4)
+        self.has_key, self.chest_time, self.chest_x = 0, 20, 0
+        self.message, self.big_chest, self.flag = find(86), find(96), find(118, 5)
+        self.index = self.wipe = self.big_state = self.big_time = self.flag_shown = 0
+        self.pause, self.orb = 0, None
+
+    def items(self):
+        items = {
+            "fruit": self.fruit, "key": self.key is not None and not self.has_key,
+            "has key": self.has_key, "chest": self.chest is not None,
+            "chest time": self.chest_time if self.tiles.find(20) >= 0 else 20,
+            "big chest": self.big_state, "pause": self.pause, "orb": int(self.orb is not None),
+            "max djump": self.max_djump, "message": self.index, "flag": self.flag_shown,
+            "freeze": self.freeze,
+        }
+        if self.fruit:
+            items["fruit x"], items["fruit y"] = self.fruit_x, floor(self.fruit_y)
+        if self.orb:
+            items["orb y"] = floor(self.orb[0] + 0.5)
+        return items
+
+    def meets(self, x, y, w=8, h=8):
+        """check(player,0,0) of an object with this hitbox"""
+        px, py = self.x + 1, self.y + 3
+        return (not self.spawning and not self.dead
+                and px + 6 > x and py + 5 > y and px < x + w and py < y + h)
+
+    def wave(self):
+        return round(-127 * sin((self.phase >> 8) * pi / 128))
+
+    def update_fruit(self):
+        if not self.fruit:
+            return
+        if self.fruit == 1:
+            self.fruit_r += self.fruit_v
+            amount = floor(self.fruit_r + 0.5)
+            self.fruit_r -= amount
+            self.fruit_y += amount
+            if self.fly:
+                self.fruit_v = appr(self.fruit_v, -3.5, 0.25)
+                if self.fruit_y < -16:
+                    self.fruit = 0
+                    return
+            else:
+                self.fly = self.has_dashed
+                self.phase = (self.phase + 3277) % 65536
+                self.fruit_v = self.wave() / 256
+        else:
+            self.phase = (self.phase + 1638) % 65536
+            self.fruit_y = self.fruit_start + self.wave() * 5 / 256
+        if self.meets(self.fruit_x, self.fruit_y):
+            self.fruit, self.got, self.djump = 0, True, self.max_djump
+
+    def update_key(self):
+        if not self.has_key and self.meets(*self.key):
+            self.has_key = 1
+
+    def update_chest(self):
+        if self.has_key:
+            self.chest_time -= 1
+            if self.chest_time <= 0:
+                self.fruit, self.fruit_late, self.phase = 2, True, 0
+                self.fruit_x = self.chest_x
+                self.fruit_y = self.fruit_start = self.chest[1] - 4
+                self.chest = None
+
+    def show_special(self):
+        """What the original does while it draws."""
+        if self.message:
+            x, y = self.message
+            if self.wipe:
+                self.wipe -= 1  # the game takes eight steps to remove the text
+            elif self.meets(x + 4, y):
+                self.index = min(self.index + 1, 136)
+            elif self.index:
+                self.index, self.wipe = 0, 7
+        elif self.flag and self.meets(*self.flag):
+            self.flag_shown = 1
+        elif self.big_chest:
+            x, y = self.big_chest
+            if self.big_state == 0:
+                if self.meets(x, y + 8, 16) and self.solid(0, 1):
+                    self.big_state, self.big_time, self.pause = 1, 60, 1
+                    self.vx = self.vy = 0
+            elif self.big_state == 1:
+                self.big_time -= 1
+                if self.big_time < 0:
+                    self.big_state, self.pause, self.orb = 2, 0, [y + 4, -4]
+            elif self.orb:
+                self.orb[1] = appr(self.orb[1], 0, 0.5)
+                if self.orb[1] == 0 and self.meets(x + 4, floor(self.orb[0] + 0.5)):
+                    self.freeze, self.max_djump, self.djump, self.orb = 10, 2, 2, None
+
+    def ice(self, ox, oy):
+        return any(self.flags[t] & 16 for t in self.tiles_under(ox, oy))
 
     def spikes(self):
         x, y = self.x + 1, self.y + 3
@@ -97,10 +290,24 @@ class Model:
             if self.freeze:
                 return
         elif not self.dead:
-            self.move()
-            self.spawn() if self.spawning else self.play(keys)
+            if not self.fruit_late:
+                self.update_fruit()
+            for item in sorted([(self.key, "key"), (self.chest, "chest")], key=lambda i: i[0] or (0, 0)):
+                if item[0]:
+                    self.update_key() if item[1] == "key" else self.update_chest()
+            if self.orb:
+                self.orb[0] += self.orb[1]
+            for block in self.blocks:
+                self.update_block(block)
+            if not self.pause:
+                self.move()
+                self.spawn() if self.spawning else self.play(keys)
+            if self.fruit_late:
+                self.update_fruit()
             if self.freeze:
                 return
+        if not self.dead:
+            self.show_special()
         if not self.spawning and not self.dead and not -1 <= self.x <= 121:
             self.x = max(-1, min(121, self.x))
             self.vx = 0
@@ -135,7 +342,7 @@ class Model:
         dash = bool(keys & DASH) and not self.p_dash
         self.p_dash = bool(keys & DASH)
         if on_ground:
-            self.grace, self.djump = 6, 1
+            self.grace, self.djump = 6, self.max_djump
         elif self.grace > 0:
             self.grace -= 1
         self.dash_effect -= 1
@@ -144,7 +351,7 @@ class Model:
             self.vx = appr(self.vx, self.dtx, self.dax)
             self.vy = appr(self.vy, self.dty, self.day)
         else:
-            accel = 0.6 if on_ground else 0.4
+            accel = 0.4 if not on_ground else 0.05 if self.ice(0, 1) else 0.6
             if abs(self.vx) > 1:
                 self.vx = appr(self.vx, sign(self.vx), 0.15)
             else:
@@ -154,7 +361,7 @@ class Model:
             maxfall, gravity = 2, 0.21
             if abs(self.vy) <= 0.15:
                 gravity *= 0.5
-            if inp and self.solid(inp, 0):
+            if inp and self.solid(inp, 0) and not self.ice(inp, 0):
                 maxfall = 0.4
             if not on_ground:
                 self.vy = appr(self.vy, maxfall, gravity)
@@ -170,6 +377,7 @@ class Model:
                         self.vx = -wall * 2
             if self.djump > 0 and dash:
                 self.djump -= 1
+                self.has_dashed = True
                 self.dash_time, self.dash_effect = 4, 10
                 v = -1 if keys & UP else 1 if keys & DOWN else 0
                 full, half = 5, 5 * HALF
