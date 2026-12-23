@@ -261,6 +261,25 @@ def fixed_computer_loop(scenario_id, payload):
     return fixed
 
 
+# Address of the RET that fix_stacked_units replaces, per scenario block.
+EXPECTED_STACKED_UNIT_SITES = {
+    0x64: 0xBBB0, 0x65: 0xBB9F, 0x66: 0xBBB7, 0x6C: 0xBBB0, 0x6D: 0xBB9F,
+    0x6E: 0xBBB0, 0x6F: 0xBBB0, 0x70: 0xBBB0, 0x71: 0xBB9F,
+}
+
+
+def fixed_stacked_units(scenario_id, payload):
+    """Return the payload with the stacked-unit fix, checked at its known site."""
+    fixed = laser_build.fix_stacked_units(scenario_id, payload)
+    site = EXPECTED_STACKED_UNIT_SITES[scenario_id] - 0xB621
+    expected = bytearray(payload)
+    expected[site - 4] = 0x05
+    expected[site:site + 13] = bytes.fromhex("18682a3e5d7ecdf767fd7e083d")
+    if fixed != expected:
+        raise ValueError(f"{scenario_id:02X}H stacked-unit fix changed unexpected bytes")
+    return fixed
+
+
 def scenario_sources():
     """Return {block ID: (payload from the original media, source label)}."""
     source_tap = PORT_ROOT / "sources" / "LASERSQD.TAP"
@@ -278,13 +297,18 @@ def scenario_sources():
     if fixed != payload[:pointer] + b"\x0A\x5C" + payload[pointer + 2:]:
         raise ValueError("69H step pointer fix changed unexpected bytes")
     sources[0x69] = (fixed, origin)
+    for scenario_id in laser_build.TAP_SCENARIOS:
+        if scenario_id in EXPECTED_STACKED_UNIT_SITES:
+            payload, origin = sources[scenario_id]
+            sources[scenario_id] = (fixed_stacked_units(scenario_id, payload), origin)
     for scenario_id, _title, snapshot in laser_build.fan_snapshots():
         payload = read_z80_memory(snapshot)[0xB621:]
         fixed = laser_build.fix_fan_spawns(scenario_id, payload)
         changed = sum(a != b for a, b in zip(payload, fixed))
         if changed != len(laser_build.FAN_SPAWN_FIXES.get(scenario_id, ())):
             raise ValueError(f"{snapshot.name} spawn fixes changed {changed} bytes")
-        sources[scenario_id] = (fixed_computer_loop(scenario_id, fixed), snapshot.name)
+        fixed = fixed_computer_loop(scenario_id, fixed)
+        sources[scenario_id] = (fixed_stacked_units(scenario_id, fixed), snapshot.name)
     return sources
 
 

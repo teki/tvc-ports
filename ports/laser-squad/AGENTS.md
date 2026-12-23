@@ -19,10 +19,10 @@ Read the repository [port-game skill](../../.agents/skills/port-game/SKILL.md),
   Scenarios with no CPC release borrow the tiles and palette of the CPC
   scenario sharing the most glyphs; their other glyphs are converted from
   the Spectrum (approved 2026-10-17; see Expansion scenarios in `notes.md`).
-- Approved exception: `build.py` patches scenario payloads that hang the game:
-  three bytes of the computer-player code in every scenario, Paradise
-  Valley's step pointer, and the start squares in `FAN_SPAWN_FIXES` (see
-  `notes.md`). List every such patch by scenario in `ERRATA.md`.
+- Approved exception: `build.py` patches faults in the scenario payloads: an
+  endless loop in every scenario's computer-player code, the missing
+  occupied-square check in `STACKED_UNIT_SCENARIOS`, Paradise Valley's step
+  pointer, and the start squares in `FAN_SPAWN_FIXES` (see `notes.md`). List every such patch by scenario in `ERRATA.md`.
 - Preserve the disk file names and multi-load stage-selection behavior.
 - Do not commit `build/`, `dist/`, or diagnostic snapshots.
 

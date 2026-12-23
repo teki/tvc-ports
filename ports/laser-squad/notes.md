@@ -509,6 +509,27 @@ on turn 1. It needs all of them to skip wandering, for example by seeing a
 soldier at once. The build now stores `5C0AH` at `BCE1H` in the payload, and
 `verify.py` checks that only those two bytes differ.
 
+#### Computer units stacked on one square (2026-12-24)
+
+A tester saw Dead City's Combat Droid-1 (`91H`) and Regnix (`9FH`) appear in
+the middle of the building. In the attached save `92H` stood on `91H`'s square
+with `+16H` (terrain under the unit) = `91H`, `91H` had no map cell, and `94H`
+had `+16H` = `9FH`. The map drawing, scanner and cursor all read unit numbers
+straight from the map, so a number left there as terrain shows a hidden unit.
+
+Movement (`6F89H`) lets a unit step onto its own side. `702FH` saves the last
+free position at `5D40H`; `9A16H` tests whether another unit of the same side
+has the same position, and `7042H` then moves the unit back. The computer's
+walk loop (`BB73H`) tries eight directions. All its exits end at `BC1AH`,
+`CALL 9A16H` / `JP NZ,7042H` / `RET`, except the one with no direction left, a
+bare `RET` at `BBB0H`. The Kit scenarios `68H`-`6BH` have the check there too.
+
+With the user's approval, `build.py` (`fix_stacked_units`) makes that `RET` a
+`JR BC1AH`. It changes 14 bytes in each of the other nine payloads.
+
+The loop fix above is not the cause: with the original `JP Z` the simulated
+turns stack just as often.
+
 #### Floppy LED (2026-12-16)
 
 The user also saw the drive LED stay on through play. VT-DOS switches the
@@ -1250,7 +1271,7 @@ These are not known blockers for the confirmed playable path. They record
 branches or fidelity work that have not been exhaustively validated:
 
 - Play each expansion beyond deployment. All ten load as built (byte-exact
-  apart from the `FAN_SPAWN_FIXES`, `COMPUTER_LOOP_FIX` and step-pointer bytes) and reach the player prompt,
+  apart from the `FAN_SPAWN_FIXES`, `COMPUTER_LOOP_FIX`, `fix_stacked_units` and step-pointer bytes) and reach the player prompt,
   and four were driven to a drawn deployment map; none has been played
   through a turn or to victory.
 - Decide whether to support fan scenarios 8-14, which need their modified

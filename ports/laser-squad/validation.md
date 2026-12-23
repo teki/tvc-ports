@@ -496,6 +496,28 @@ Return to the Moonbase.
 Still to check by hand: Dead City at level 4 and Paradise Valley played
 through normally.
 
+## Stacked Computer Units
+
+On 2026-12-24, with the same stubs as above:
+
+- Dead City, starting from the tester's save with units `92H` and `94H` put on
+  random reachable squares: 64 of 932 computer turns ended with stacked units
+  without the fix, and none of 1,955 with it. None of them hung.
+- All nine patched scenarios, normal start areas and random soldiers, built
+  payloads: 399 to 831 turns each with the fix, none stacked. One Melter Squad
+  turn hung, and hangs with the unfixed code too (see ERRATA). Without the fix,
+  one Assassins 2 turn ended stacked.
+- The harness must set `5DF7H` at each turn, as `5F67H` does. Otherwise
+  opportunity fire can leave it 0 and units get a wrong start position.
+- rtvc, new disk, Dead City loaded through EXPANSION: two
+  stacking turns ended stacked with the original bytes and clean with the
+  disk's. A third passed the 40 s limit with either code while six emulators
+  ran, already stacked with the original bytes; with the fix it then finished
+  clean in four reruns. Two more turns were run only with the fix: both clean.
+- `uv run verify.py` passed.
+
+Still to check by hand: a new Dead City game. Older saves keep the old code.
+
 ## Intro Chaining
 
 On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,

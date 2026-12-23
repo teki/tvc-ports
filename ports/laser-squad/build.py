@@ -85,11 +85,14 @@ def scenario_payloads():
         payload = fix_computer_loop(scenario_id, read_tap_block_data(source_tap, block_index))
         if scenario_id == 0x69:
             payload = fix_step_pointer(payload)
+        if scenario_id in STACKED_UNIT_SCENARIOS:
+            payload = fix_stacked_units(scenario_id, payload)
         scenarios[scenario_id] = (payload, cpc)
     for scenario_id, _title, snapshot in fan_snapshots():
         memory = read_z80_memory(snapshot)
         payload = fix_fan_spawns(scenario_id, memory[SCENARIO_PAYLOAD_ADDR:])
         payload = fix_computer_loop(scenario_id, payload)
+        payload = fix_stacked_units(scenario_id, payload)
         scenarios[scenario_id] = (payload, None)
     return scenarios
 
@@ -159,6 +162,39 @@ def fix_step_pointer(payload):
     if payload[offset - len(STEP_POINTER_CODE):offset + 2] != STEP_POINTER_CODE + bytes(2):
         raise ValueError("69H step pointer or the code before it changed")
     return payload[:offset] + STEP_LIST_ADDR.to_bytes(2, "little") + payload[offset + 2:]
+
+
+# Fix for computer units that stop on top of each other, with the user's
+# approval (notes.md, "Computer units stacked on one square"). A unit may walk
+# through its own side, and every way out of a move but one calls 9A16H to push
+# it back off an occupied square. The exit taken when no direction is left is a
+# plain RET. Make it a JR to that check, as the Expansion Kits do. The extra
+# byte comes from CP 1 becoming DEC A; A is reloaded before its next use:
+#     CP 1 / JR Z,found / POP BC / DJNZ next / RET
+#     found: LD HL,(5D3EH) / LD A,(HL) / CALL 67F7H / LD A,(IY+8) / CP 1 / JR NZ
+STACKED_UNIT_SCENARIOS = (0x64, 0x65, 0x66, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71)
+STACKED_UNIT_CODE = re.compile(
+    rb"\xFE\x01\x28(?P<jump>\x04)\xC1\x10\xC3"
+    rb"(?P<exit>\xC9(?P<found>\x2A\x3E\x5D\x7E\xCD\xF7\x67\xFD\x7E\x08)\xFE\x01)\x20",
+    re.DOTALL,
+)
+STACKED_UNIT_CHECK = bytes.fromhex("cd169ac24270c9")  # CALL 9A16H / JP NZ,7042H / RET
+
+
+def fix_stacked_units(scenario_id, payload):
+    """Return the payload with its unchecked move exit sent to the 9A16H check."""
+    sites = list(STACKED_UNIT_CODE.finditer(payload))
+    if len(sites) != 1 or payload.count(STACKED_UNIT_CHECK) != 1:
+        raise ValueError(f"{scenario_id:02X}H does not have one stacked-unit site")
+    site = sites[0]
+    start, end = site.span("exit")
+    distance = payload.index(STACKED_UNIT_CHECK) - (start + 2)
+    if not 0 < distance < 0x80:
+        raise ValueError(f"{scenario_id:02X}H stacked-unit check is out of JR range")
+    payload = bytearray(payload)
+    payload[site.start("jump")] += 1
+    payload[start:end] = bytes((0x18, distance)) + site["found"] + b"\x3D"
+    return bytes(payload)
 
 
 def assemble(source, output, *options):

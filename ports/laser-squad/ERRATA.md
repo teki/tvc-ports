@@ -3,7 +3,7 @@
 Faults found in the Laser Squad scenarios and in this port, how they were
 fixed, and what is still open. There are two kinds of fix:
 
-- **E1-E5** patch the scenario itself. All but E2 are faults on the Spectrum
+- **E1-E6** patch the scenario itself. All but E2 are faults on the Spectrum
   too, so the same patches should help other versions.
 - **P1-P8** repair the TVC conversion. The original game does not need them.
 
@@ -19,19 +19,19 @@ original bytes; the source media are never modified.
 
 | ID | Scenario | Origin | Scenario fixes | Port fixes |
 | --- | --- | --- | --- | --- |
-| `64H` | The Assassins | original game | E1 | P3 |
-| `65H` | Moonbase Assault | original game | E1 | P4 |
-| `66H` | Rescue from the Mines | original game | E1 | P4 |
+| `64H` | The Assassins | original game | E1, E6 | P3 |
+| `65H` | Moonbase Assault | original game | E1, E6 | P4 |
+| `66H` | Rescue from the Mines | original game | E1, E6 | P4 |
 | `68H` | The Cyber Hordes | Expansion Kit 1 | E1 | P6 |
 | `69H` | Paradise Valley | Expansion Kit 1 | E1, E2 | P5, P6 |
 | `6AH` | The Stardrive | Expansion Kit 2 | E1 | P7 |
 | `6BH` | Laser Platoon | Expansion Kit 2 | E1 | - |
-| `6CH` | Dead City | fan-made | E1, E3, E4 | P6 |
-| `6DH` | Saboteurs | fan-made | E1 | P7 |
-| `6EH` | The Melter Squad | fan-made | E1 | P7 |
-| `6FH` | The Assassins 2 | fan-made | E1, E5 | P6 |
-| `70H` | Hostile Takeover | fan-made | E1 | P6 |
-| `71H` | Return to the Moonbase | fan-made | E1 | P7 |
+| `6CH` | Dead City | fan-made | E1, E3, E4, E6 | P6 |
+| `6DH` | Saboteurs | fan-made | E1, E6 | P7 |
+| `6EH` | The Melter Squad | fan-made | E1, E6 | P7 |
+| `6FH` | The Assassins 2 | fan-made | E1, E5, E6 | P6 |
+| `70H` | Hostile Takeover | fan-made | E1, E6 | P6 |
+| `71H` | Return to the Moonbase | fan-made | E1, E6 | P7 |
 
 P1, P2 and P8 apply to every scenario.
 
@@ -92,12 +92,45 @@ four-square pocket, where the unit could still hang.
 
 **Lesson:** a start square must be free and also connected to the map.
 
+## E6: Hidden computer units become visible
+
+- **Affects:** the three original scenarios and the six fan-made ones, on the
+  Spectrum too. The four Expansion Kit scenarios already have the correction.
+- **Seen:** in Dead City, Combat Droid-1 and later Regnix appeared inside the
+  building and on the scanner, and could be queried, with no soldier in sight.
+- **Cause:** units may walk through their own side but not stop there. Every
+  way out of a computer unit's move calls `9A16H`, which moves it back off an
+  occupied square, except the one taken when no direction is left: a plain
+  `RET`. The unit stays on top of the other and keeps that unit's number as
+  "the terrain under me". When it walks on, it writes the number into the map.
+- **Fix:** the `RET` becomes a `JR` to the `9A16H` check. `CP 1` becomes
+  `DEC A` to make room for the extra byte.
+
+| Scenarios | `JR Z` distance, `04` to `05` | 13 bytes from |
+| --- | --- | --- |
+| `64H`, `6CH`, `6EH`, `6FH`, `70H` | `BBACH` | `BBB0H` |
+| `65H`, `6DH`, `71H` | `BB9BH` | `BB9FH` |
+| `66H` | `BBB3H` | `BBB7H` |
+
+The 13 bytes `C9 2A 3E 5D 7E CD F7 67 FD 7E 08 FE 01` become
+`18 68 2A 3E 5D 7E CD F7 67 FD 7E 08 3D`.
+
+A saved game contains the scenario's code, so a game saved before this fix
+keeps the fault, and any units already stacked in it. Start the scenario again.
+
+**Lesson:** a later release of the same code can already hold the fix.
+
 ## Known problems, not fixed
 
 - **All scenarios:** a computer unit can, rarely, stall silently with APs left
   when it has a target but no step to take. Simulated: 2 of about 7,300 turns
   in Paradise Valley and 5 of 3,000 for Dead City unit `91H`. The other
   scenarios share the code but were not simulated for this.
+- **The Melter Squad:** one simulated computer turn of about 1,500 never
+  ended: the route search ran forever for unit `95H` at row 41, column 24. The
+  code before E6 hangs on the same turn. It has not been seen in play.
+- **Dead City:** a toilet at row 29, column 39 looks cut in half by a door. The
+  cistern belongs to the wall piece above, and the author put a door there.
 - **Saboteurs:** a tester reported a freeze during opportunity fire. It was
   never reproduced. E1 may be the cause, but that is not confirmed.
 - **The Melter Squad:** a wall opposite the right entrance is see-through and
@@ -108,6 +141,11 @@ four-square pocket, where the unit could still hang.
   not found: a save from that moment was needed. The original death routine is
   at `8229H`. The tester later called this scenario fine, without mentioning
   this report.
+
+## Not a fault
+
+- **Two crosshairs:** automatic fire goes between two points. The game leaves
+  a cross on the first (`925BH`) while the player selects the second.
 
 ## P1 to P8: Faults of the port itself
 
