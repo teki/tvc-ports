@@ -9,7 +9,22 @@ are converted from it at build time.
 room titles, time, sound effects, and the summit. It runs on a plain 64K TVC.
 Nobody has played it from start to end yet.
 
+## Download
+
+Version 1.0 is on archive.org:
+[celeste-classic-videoton-tvc](https://archive.org/details/celeste-classic-videoton-tvc).
+Load `celeste.cas` in an emulator or on the machine.
+
 ## Build and run
+
+The port is written in Z80 assembly (`src/`) for `rtvc-asm`, the assembler of
+the [rtvc](https://github.com/teki/rtvc) emulator project. `build.py` runs it to
+make the CAS; other assemblers are not supported. Its syntax is described in the
+[assembler reference](https://github.com/teki/rtvc/blob/master/info/assembler.md).
+
+You need [uv](https://docs.astral.sh/uv/) and the `rtvc` tools. Either unpack a
+[release](https://github.com/teki/rtvc/releases) and set `RTVC_BIN_DIR` to its
+folder, or build the source in an `rtvc` checkout next to this repository.
 
 From this directory:
 
@@ -41,6 +56,12 @@ for the original speed and red for the slower one.
 
 ## Rights
 
-The cartridge page states no license that we found. The cartridge, the
-generated CAS, and everything under `build/` stay local. Ask the authors
-before distributing a build.
+This is an unofficial, free fan port, not affiliated with or endorsed by the
+original authors. The original game, its graphics, and its levels belong to
+Maddy Thorson and Noel Berry. The cartridge page states no license that we
+found, and the authors have not been asked for permission. The repository's
+MIT License does not cover the game-derived material in the CAS.
+
+The CAS is published only on archive.org. The cartridge, the generated CAS,
+and everything under `build/` are not committed here. For removal requests,
+open an issue in this repository.

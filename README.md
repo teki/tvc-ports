@@ -39,7 +39,9 @@ patches, and validation procedure.
 - [uv](https://docs.astral.sh/uv/), which runs the scripts with Python 3.11 or
   newer (the standard-library `tomllib` is required) and downloads one if
   needed.
-- Compatible `rtvc` command-line tools.
+- Compatible [`rtvc`](https://github.com/teki/rtvc) command-line tools. The
+  assembly sources are written for its assembler, `rtvc-asm`
+  ([reference](https://github.com/teki/rtvc/blob/master/info/assembler.md)).
 
 ## Build and Run a Port
 

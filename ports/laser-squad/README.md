@@ -44,7 +44,10 @@ Some scenarios can hang or crash because of faults in their original data.
 ## Build
 
 Install [uv](https://docs.astral.sh/uv/); it runs the scripts with Python 3.11
-or newer. Build compatible `rtvc` command-line tools, or set
+or newer. The TVC sources are assembled with `rtvc-asm` from the
+[rtvc](https://github.com/teki/rtvc) project
+([reference](https://github.com/teki/rtvc/blob/master/info/assembler.md)).
+Build compatible `rtvc` command-line tools, or set
 `RTVC_BIN_DIR` or `RTVC_ROOT`. With sibling `rtvc` and `tvc-ports` checkouts,
 run:
 
