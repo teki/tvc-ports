@@ -11,8 +11,8 @@ Nobody has played it from start to end yet.
 
 ## Download
 
-Version 1.0 is on archive.org:
-[celeste-classic-videoton-tvc](https://archive.org/details/celeste-classic-videoton-tvc).
+Version 1.0 is on [itch.io](https://teki-gm.itch.io/celeste-classic-tvc) and
+[archive.org](https://archive.org/details/celeste-classic-videoton-tvc).
 Load `celeste.cas` in an emulator or on the machine.
 
 ## Build and run
@@ -62,6 +62,6 @@ Maddy Thorson and Noel Berry. The cartridge page states no license that we
 found, and the authors have not been asked for permission. The repository's
 MIT License does not cover the game-derived material in the CAS.
 
-The CAS is published only on archive.org. The cartridge, the generated CAS,
-and everything under `build/` are not committed here. For removal requests,
+The CAS is published on itch.io and archive.org. The cartridge, the generated
+CAS, and everything under `build/` are not committed here. For removal requests,
 open an issue in this repository.
