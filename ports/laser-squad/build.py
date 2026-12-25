@@ -87,13 +87,13 @@ def scenario_payloads():
             payload = fix_step_pointer(payload)
         if scenario_id in STACKED_UNIT_SCENARIOS:
             payload = fix_stacked_units(scenario_id, payload)
-        scenarios[scenario_id] = (payload, cpc)
+        scenarios[scenario_id] = (fix_first_waypoint(scenario_id, payload), cpc)
     for scenario_id, _title, snapshot in fan_snapshots():
         memory = read_z80_memory(snapshot)
         payload = fix_fan_spawns(scenario_id, memory[SCENARIO_PAYLOAD_ADDR:])
         payload = fix_computer_loop(scenario_id, payload)
         payload = fix_stacked_units(scenario_id, payload)
-        scenarios[scenario_id] = (payload, None)
+        scenarios[scenario_id] = (fix_first_waypoint(scenario_id, payload), None)
     return scenarios
 
 
@@ -195,6 +195,29 @@ def fix_stacked_units(scenario_id, payload):
     payload[site.start("jump")] += 1
     payload[start:end] = bytes((0x18, distance)) + site["found"] + b"\x3D"
     return bytes(payload)
+
+
+# Fix for an endless route search in every scenario, with the user's approval
+# (notes.md, "Route search from waypoint 0"). The nearest-waypoint lookup leaves
+# its result variable alone when a unit sees no waypoint. It starts as 0, which
+# is no waypoint, and the search from there never ends. Start it as 1; later
+# lookups already fall back on an old waypoint. The lookup ends with:
+#     INC A / SUB B / LD (result),A / POP HL / INC HL / INC HL / DJNZ next
+#     LD A,(result) / RET
+WAYPOINT_LOOKUP_CODE = re.compile(
+    rb"\x3C\x90\x32(?P<result>..)\xE1\x23\x23\x10.\x3A(?P=result)\xC9", re.DOTALL
+)
+
+
+def fix_first_waypoint(scenario_id, payload):
+    """Return the payload with its waypoint lookup result starting as 1."""
+    sites = list(WAYPOINT_LOOKUP_CODE.finditer(payload))
+    if len(sites) != 1:
+        raise ValueError(f"{scenario_id:02X}H has {len(sites)} waypoint lookups")
+    offset = int.from_bytes(sites[0]["result"], "little") - SCENARIO_PAYLOAD_ADDR
+    if payload[offset] != 0:
+        raise ValueError(f"{scenario_id:02X}H waypoint result does not start as 0")
+    return payload[:offset] + b"\x01" + payload[offset + 1:]
 
 
 def assemble(source, output, *options):

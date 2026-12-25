@@ -37,13 +37,13 @@ from rtvc import parse_rtvc_toml, run_tool
 
 
 EXPECTED_PATCHED_CAS = {
-    "LOADER.CAS": ("lasersqd_loader.cas", "9a5fb924f40369b38a77d69681df1342db9db7dfb331b5ac0bc01124efaf7cdd"),
-    "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "2f3166800b6d5028d19a368a7addcb61ea636abaa6f426cd457f3a9f02a196ee"),
-    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "69912f03dde7a0d39a9f7557873e3ff0e3957804f96f6071d18a7491ea9bf6a8"),
+    "LOADER.CAS": ("lasersqd_loader.cas", "88f4f164c4b53242f8b12d1efbd5b6bdae006339a6bd1d9d50f049f7db207e31"),
+    "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "c26c56cda91ac602156082f7bd6209a87112be81ce17affdf5bdc683f8f82e32"),
+    "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "1b80a5cd844bce03a25a87a1633989d8ef2dd6fd345fcf0ca4376cc6f4ba805c"),
 }
 
 EXPECTED_PATCHED_SIZES = {
-    "LOADER.CAS": 4037,
+    "LOADER.CAS": 4048,
     "LS1.CAS": 18016,
     "LS2.CAS": 22665,
 }
@@ -280,6 +280,30 @@ def fixed_stacked_units(scenario_id, payload):
     return fixed
 
 
+# Address of the lookup result that fix_first_waypoint sets, per scenario block.
+EXPECTED_WAYPOINT_RESULTS = {
+    0x64: 0xBD5E, 0x65: 0xBD4D, 0x66: 0xBD65, 0x68: 0xBDC3, 0x69: 0xBDD5,
+    0x6A: 0xBD6D, 0x6B: 0xBD67, 0x6C: 0xBD5E, 0x6D: 0xBD4D, 0x6E: 0xBD5E,
+    0x6F: 0xBD5E, 0x70: 0xBD5E, 0x71: 0xBD4D,
+}
+
+# The Stardrive overwrites 6F60H-6F62H. LOADER.CAS must put these engine bytes
+# back after each scenario load: LD HL,A730H / LD (6F60H),HL / LD HL,6F62H /
+# LD (HL),77H / RET.
+ENGINE_RESTORE_ADDR = 0x6F60
+ENGINE_RESTORE_BYTES = bytes.fromhex("30a777")
+ENGINE_RESTORE_CODE = bytes.fromhex("2130a722606f21626f3677c9")
+
+
+def fixed_first_waypoint(scenario_id, payload):
+    """Return the payload with the waypoint fix, checked at its known address."""
+    fixed = laser_build.fix_first_waypoint(scenario_id, payload)
+    result = EXPECTED_WAYPOINT_RESULTS[scenario_id] - 0xB621
+    if fixed != payload[:result] + b"\x01" + payload[result + 1:]:
+        raise ValueError(f"{scenario_id:02X}H waypoint fix changed unexpected bytes")
+    return fixed
+
+
 def scenario_sources():
     """Return {block ID: (payload from the original media, source label)}."""
     source_tap = PORT_ROOT / "sources" / "LASERSQD.TAP"
@@ -309,7 +333,10 @@ def scenario_sources():
             raise ValueError(f"{snapshot.name} spawn fixes changed {changed} bytes")
         fixed = fixed_computer_loop(scenario_id, fixed)
         sources[scenario_id] = (fixed_stacked_units(scenario_id, fixed), snapshot.name)
-    return sources
+    return {
+        scenario_id: (fixed_first_waypoint(scenario_id, payload), origin)
+        for scenario_id, (payload, origin) in sources.items()
+    }
 
 
 def check_intro(path: Path) -> int:
@@ -384,6 +411,11 @@ def verify():
         lscode = read_tap_block_data(source_tap, 5)
         expected_font = extract_main_font(lscode)
         loader = read_tvc_cas(build_dir / "lasersqd_loader.cas")
+        restore = ENGINE_RESTORE_ADDR - 0x5E28
+        if lscode[restore:restore + 3] != ENGINE_RESTORE_BYTES:
+            raise ValueError("engine bytes at 6F60H are not the ones the loader restores")
+        if loader.payload.count(ENGINE_RESTORE_CODE) != 1:
+            raise ValueError("LOADER.CAS does not restore the engine bytes at 6F60H")
         symbols = parse_rtvc_toml(
             build_dir / "lasersqd_loader_bootstrap.toml"
         )["symbols"]

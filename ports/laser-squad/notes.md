@@ -530,6 +530,28 @@ With the user's approval, `build.py` (`fix_stacked_units`) makes that `RET` a
 The loop fix above is not the cause: with the original `JP Z` the simulated
 turns stack just as often.
 
+#### Route search from waypoint 0 (2026-12-24)
+
+`BD60H` (Dead City addresses) returns the number of the waypoint a unit stands
+on, or else the nearest one it can see. The second part keeps its result in
+`BD5EH` and never clears it, so with no waypoint in view it returns the last
+unit's result, or 0 if there was none. `B78CH` then searches from waypoint 0.
+`B732H` skips that many adjacency lists with `DJNZ`, so 0 skips 256 and lands
+in unrelated data, where the scan at `B74AH`-`B786H` found no end marker.
+
+With the user's approval, `build.py` (`fix_first_waypoint`) starts the variable
+at 1. The hanging turn finished with each of 11 waypoint numbers tried. Making
+the lookup report "none" would be cleaner, but the callers have no room for it.
+
+#### The Stardrive patches the engine (2026-12-24)
+
+The computer-turn entry of `6AH` copies `C3 97 B8` from `B894H` to `6F60H`. The
+engine there has `JR NC,6F09H` / `LD (HL),A`, which stores the terrain under
+the unit as the step result. The Stardrive's version at `B897H` stores 1,
+"blocked", instead. The engine is loaded once, so the patch survived into the
+next scenario. With the user's approval, `TVC_LOAD_SCENARIO_GRAPHICS`, which
+every scenario and saved-game load ends with, restores the three bytes.
+
 #### Floppy LED (2026-12-16)
 
 The user also saw the drive LED stay on through play. VT-DOS switches the
@@ -1271,7 +1293,7 @@ These are not known blockers for the confirmed playable path. They record
 branches or fidelity work that have not been exhaustively validated:
 
 - Play each expansion beyond deployment. All ten load as built (byte-exact
-  apart from the `FAN_SPAWN_FIXES`, `COMPUTER_LOOP_FIX`, `fix_stacked_units` and step-pointer bytes) and reach the player prompt,
+  apart from the `FAN_SPAWN_FIXES`, `COMPUTER_LOOP_FIX`, `fix_stacked_units`, `fix_first_waypoint` and step-pointer bytes) and reach the player prompt,
   and four were driven to a drawn deployment map; none has been played
   through a turn or to victory.
 - Decide whether to support fan scenarios 8-14, which need their modified
@@ -1401,6 +1423,12 @@ The picture is appended to LS1 at `7F00H-BAFFH` and copied through a U1
 buffer at `5B00H`, alternating page 2 between U2 and VID0. It stays up while
 LSCODE loads; the support-image routine `TVC_END_LOADING_SCREEN` then blanks
 the paper and restores `R1=64`, `R2=75`, and GRAPHICS 4 before `5E28H`.
+
+The CPC picture credits only Target Games ("Game idea by"). At the user's
+request (2026-12-24) `LOADING_CREDIT` in `cpc_graphics.py` adds "DESIGNED BY
+JULIAN GOLLOP" in black on the empty ground at the bottom left, in capitals
+modelled on the picture's own 3 x 4 letters. The build fails if a letter would
+cover anything but the ground colours.
 
 ### Expansion scenarios (2026-10-17)
 

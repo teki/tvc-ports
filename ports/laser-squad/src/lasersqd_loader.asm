@@ -695,6 +695,13 @@ TVC_LOAD_SCENARIO_GRAPHICS:
         LD DE,TVC_PALETTES+1
         LD BC,0003H
         LDIR
+        ; The Stardrive writes JP B897H, into its own payload, over the engine
+        ; at 6F60H on each computer turn. Put the original JR NC,6F09H /
+        ; LD (HL),A back so it does not reach the next scenario. A stays 00H.
+        LD HL,0A730H
+        LD (6F60H),HL
+        LD HL,6F62H
+        LD (HL),77H
         RET
 
 TVC_MULTILOAD_FAIL:

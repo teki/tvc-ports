@@ -21,8 +21,10 @@ Read the repository [port-game skill](../../.agents/skills/port-game/SKILL.md),
   the Spectrum (approved 2026-10-17; see Expansion scenarios in `notes.md`).
 - Approved exception: `build.py` patches faults in the scenario payloads: an
   endless loop in every scenario's computer-player code, the missing
-  occupied-square check in `STACKED_UNIT_SCENARIOS`, Paradise Valley's step
-  pointer, and the start squares in `FAN_SPAWN_FIXES` (see `notes.md`). List every such patch by scenario in `ERRATA.md`.
+  occupied-square check in `STACKED_UNIT_SCENARIOS`, the first waypoint in
+  every scenario, Paradise Valley's step pointer, and the start squares in `FAN_SPAWN_FIXES` (see `notes.md`). List every such patch by scenario in `ERRATA.md`.
+- Approved exception: the CPC loading picture gets an added Julian Gollop
+  credit (`LOADING_CREDIT` in `cpc_graphics.py`; see `notes.md`).
 - Preserve the disk file names and multi-load stage-selection behavior.
 - Do not commit `build/`, `dist/`, or diagnostic snapshots.
 

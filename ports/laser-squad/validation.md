@@ -501,14 +501,15 @@ through normally.
 On 2026-12-24, with the same stubs as above:
 
 - Dead City, starting from the tester's save with units `92H` and `94H` put on
-  random reachable squares: 64 of 932 computer turns ended with stacked units
-  without the fix, and none of 1,955 with it. None of them hung.
+  random reachable squares: 44 of 560 computer turns ended with stacked units
+  without the fix, and none of 630 with it. None of them hung.
 - All nine patched scenarios, normal start areas and random soldiers, built
-  payloads: 399 to 831 turns each with the fix, none stacked. One Melter Squad
-  turn hung, and hangs with the unfixed code too (see ERRATA). Without the fix,
-  one Assassins 2 turn ended stacked.
+  payloads: 543 to 834 turns each, except Dead City with 406. One turn, in
+  Rescue from the Mines, left a unit recorded on its own square (see ERRATA).
 - The harness must set `5DF7H` at each turn, as `5F67H` does. Otherwise
-  opportunity fire can leave it 0 and units get a wrong start position.
+  opportunity fire can leave it 0 and units get a wrong start position. Its
+  stack must start at `5E37H`, as in the game: from `5E20H` it overwrote
+  `5DF7H`. The counts above are from after both corrections.
 - rtvc, new disk, Dead City loaded through EXPANSION: two
   stacking turns ended stacked with the original bytes and clean with the
   disk's. A third passed the 40 s limit with either code while six emulators
@@ -517,6 +518,25 @@ On 2026-12-24, with the same stubs as above:
 - `uv run verify.py` passed.
 
 Still to check by hand: a new Dead City game. Older saves keep the old code.
+
+## Waypoint 0 and The Stardrive
+
+On 2026-12-24, previous disk against new disk in rtvc:
+
+- The Melter Squad's hanging turn, without unit `91H`: the previous disk was
+  still in `B75EH`-`B783H` for unit `95H` after 40 s; the new disk finished.
+- The Stardrive's computer turn was started, then another scenario loaded from
+  the menu. `6F60H` held `C3 97 B8` during The Stardrive with both disks. In
+  The Assassins it still did with the previous disk, and held `30 A7 77` with
+  the new one, as it did in Dead City.
+- Simulated, four paired runs of Dead City and The Melter Squad gave the same
+  turn counts with and without the waypoint byte.
+- `uv run verify.py` passed. It checks the restore code in `LOADER.CAS`. The
+  hashes of `LOADER.CAS` and `LS2.CAS` changed; in LS2 only the low bytes of
+  ten addresses inside the loader, which grew by 11 bytes.
+
+Not checked: loading a saved game after The Stardrive, which uses the same
+routine, and playing a scenario through after it.
 
 ## Intro Chaining
 
@@ -532,3 +552,11 @@ On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,
 
 `lsqintro/timing.py` gave the same results as before the change.
 
+
+## Loading-Screen Credit
+
+On 2026-12-24, headless rtvc (`64kplus,tvc12,ex0:vtdos12`), `load "loader"`
+from the new disk: the loading picture showed "DESIGNED BY JULIAN GOLLOP" at
+the bottom left, clear of the soldiers, and the game went on to the
+`WHICH SCENARIO ?` menu. `uv run verify.py` passed with the new `LS1.CAS` hash.
+Not checked on a real TVC, where overscan may crop more of the left edge.

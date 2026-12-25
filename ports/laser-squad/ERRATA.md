@@ -3,7 +3,8 @@
 Faults found in the Laser Squad scenarios and in this port, how they were
 fixed, and what is still open. There are two kinds of fix:
 
-- **E1-E6** patch the scenario itself. All but E2 are faults on the Spectrum
+- **E1-E8** are faults in the scenarios. E1-E7 patch the scenario itself and
+  E8 is repaired by the loader. All but E2 are faults on the Spectrum
   too, so the same patches should help other versions.
 - **P1-P8** repair the TVC conversion. The original game does not need them.
 
@@ -19,21 +20,22 @@ original bytes; the source media are never modified.
 
 | ID | Scenario | Origin | Scenario fixes | Port fixes |
 | --- | --- | --- | --- | --- |
-| `64H` | The Assassins | original game | E1, E6 | P3 |
-| `65H` | Moonbase Assault | original game | E1, E6 | P4 |
-| `66H` | Rescue from the Mines | original game | E1, E6 | P4 |
-| `68H` | The Cyber Hordes | Expansion Kit 1 | E1 | P6 |
-| `69H` | Paradise Valley | Expansion Kit 1 | E1, E2 | P5, P6 |
-| `6AH` | The Stardrive | Expansion Kit 2 | E1 | P7 |
-| `6BH` | Laser Platoon | Expansion Kit 2 | E1 | - |
-| `6CH` | Dead City | fan-made | E1, E3, E4, E6 | P6 |
-| `6DH` | Saboteurs | fan-made | E1, E6 | P7 |
-| `6EH` | The Melter Squad | fan-made | E1, E6 | P7 |
-| `6FH` | The Assassins 2 | fan-made | E1, E5, E6 | P6 |
-| `70H` | Hostile Takeover | fan-made | E1, E6 | P6 |
-| `71H` | Return to the Moonbase | fan-made | E1, E6 | P7 |
+| `64H` | The Assassins | original game | E1, E6, E7 | P3 |
+| `65H` | Moonbase Assault | original game | E1, E6, E7 | P4 |
+| `66H` | Rescue from the Mines | original game | E1, E6, E7 | P4 |
+| `68H` | The Cyber Hordes | Expansion Kit 1 | E1, E7 | P6 |
+| `69H` | Paradise Valley | Expansion Kit 1 | E1, E2, E7 | P5, P6 |
+| `6AH` | The Stardrive | Expansion Kit 2 | E1, E7 | P7 |
+| `6BH` | Laser Platoon | Expansion Kit 2 | E1, E7 | - |
+| `6CH` | Dead City | fan-made | E1, E3, E4, E6, E7 | P6 |
+| `6DH` | Saboteurs | fan-made | E1, E6, E7 | P7 |
+| `6EH` | The Melter Squad | fan-made | E1, E6, E7 | P7 |
+| `6FH` | The Assassins 2 | fan-made | E1, E5, E6, E7 | P6 |
+| `70H` | Hostile Takeover | fan-made | E1, E6, E7 | P6 |
+| `71H` | Return to the Moonbase | fan-made | E1, E6, E7 | P7 |
 
-P1, P2 and P8 apply to every scenario.
+P1, P2 and P8 apply to every scenario. So does E8, except The Stardrive, which
+causes it.
 
 ## E1: Computer unit repeats NOT ENOUGH ACTION POINTS forever
 
@@ -120,15 +122,57 @@ keeps the fault, and any units already stacked in it. Start the scenario again.
 
 **Lesson:** a later release of the same code can already hold the fix.
 
+## E7: Route search never ends
+
+- **Affects:** all scenarios, on the Spectrum too.
+- **Seen:** only in simulated turns of The Melter Squad, then reproduced on the
+  TVC. The computer's turn never ends.
+- **Cause:** to plan a route, a unit looks up the nearest waypoint it can see.
+  If it sees none, the lookup returns its result variable unchanged. That
+  starts as 0, and waypoints count from 1. If the first unit to ask sees none,
+  the search runs from waypoint 0, reads the wrong table, and never stops.
+- **Fix:** one byte. The variable starts as `01` instead of `00`. Later lookups
+  already fall back on an old waypoint, so the search copes with a wrong one.
+
+| Scenarios | Address |
+| --- | --- |
+| `64H`, `6CH`, `6EH`, `6FH`, `70H` | `BD5EH` |
+| `65H`, `6DH`, `71H` | `BD4DH` |
+| `66H` | `BD65H` |
+| `68H` | `BDC3H` |
+| `69H` | `BDD5H` |
+| `6AH` | `BD6DH` |
+| `6BH` | `BD67H` |
+
+**Lesson:** give "not found" a value that the caller tests for.
+
+## E8: The Stardrive damages the next scenario
+
+- **Affects:** any scenario loaded after The Stardrive, on the Spectrum too.
+- **Seen:** reported for the MSX and Spectrum versions as units walking through
+  obstacles ([MSX disk version](https://www.msx.org/news/en/laser-squad-disk-version)).
+  Nobody reported it for this port, but the TVC had it.
+- **Cause:** each computer turn of The Stardrive writes `JP B897H`
+  (`C3 97 B8`) over the engine at `6F60H`, where a blocked step is recorded.
+  The jump goes into The Stardrive's own payload. Loading another scenario
+  replaces that payload but not the engine, so the jump lands in other data.
+- **Fix:** the loader writes the original `30 A7 77` back at `6F60H` after every
+  scenario or saved game. The Stardrive patches it again when it needs to.
+
+**Lesson:** when a module patches shared code, restore it when the module goes.
+
 ## Known problems, not fixed
 
 - **All scenarios:** a computer unit can, rarely, stall silently with APs left
   when it has a target but no step to take. Simulated: 2 of about 7,300 turns
   in Paradise Valley and 5 of 3,000 for Dead City unit `91H`. The other
-  scenarios share the code but were not simulated for this.
-- **The Melter Squad:** one simulated computer turn of about 1,500 never
-  ended: the route search ran forever for unit `95H` at row 41, column 24. The
-  code before E6 hangs on the same turn. It has not been seen in play.
+  scenarios share the code. In later simulations it was most frequent in The
+  Stardrive (15 of about 1,200) and Laser Platoon (15 of about 1,000), and it
+  also occurred in Saboteurs (2 of about 870).
+- **Stacked units:** E6 does not cover every case. In simulation one turn of
+  about 800 in Rescue from the Mines left a unit recorded as standing on
+  itself. The Stardrive, which has the publisher's check, ended 3 of about
+  1,200 turns with stacked units. The causes were not found.
 - **Dead City:** a toilet at row 29, column 39 looks cut in half by a door. The
   cistern belongs to the wall piece above, and the author put a door there.
 - **Saboteurs:** a tester reported a freeze during opportunity fire. It was
