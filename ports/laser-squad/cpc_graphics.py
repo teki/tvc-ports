@@ -959,6 +959,55 @@ LOADING_SCREEN_LINES = 192
 LOADING_SCREEN_BYTES_PER_LINE = 80
 LOADING_SCREEN_SIZE = 0x3C00
 
+# TVC addition, worded by the user: designed and programmed by Julian Gollop,
+# (C) 1988 Target Games, published by Blade Software. It is drawn in black on
+# the empty ground, in three blocks between the soldiers' feet. The letters
+# follow the picture's own 3 x 4 capitals; the digits need a fifth row, above
+# the line. Positions are (x, displayed line, text).
+LOADING_CREDIT = (
+    (6, 170, "DESIGNED AND"),
+    (6, 176, "PROGRAMMED"),
+    (6, 182, "BY JULIAN"),
+    (6, 188, "GOLLOP"),
+    (64, 178, "(C) 1988"),
+    (64, 183, "TARGET"),
+    (64, 188, "GAMES"),
+    (107, 176, "PUBLISHED"),
+    (107, 182, "BY BLADE"),
+    (107, 188, "SOFTWARE"),
+)
+LOADING_CREDIT_INK = 0x00
+LOADING_CREDIT_GROUND = {0x54, 0x55}   # the letters may only cover these
+LOADING_CREDIT_FONT = {
+    "A": ("###", "# #", "###", "# #"),
+    "B": ("## ", "###", "# #", "###"),
+    "C": ("###", "#  ", "#  ", "###"),
+    "D": ("## ", "# #", "# #", "## "),
+    "E": ("###", "## ", "#  ", "###"),
+    "F": ("###", "## ", "#  ", "#  "),
+    "G": ("###", "#  ", "# #", "###"),
+    "H": ("# #", "###", "# #", "# #"),
+    "I": ("#", "#", "#", "#"),
+    "J": ("  #", "  #", "# #", "###"),
+    "L": ("# ", "# ", "# ", "##"),
+    "M": ("#####", "# # #", "# # #", "# # #"),
+    "N": ("###", "# #", "# #", "# #"),
+    "O": ("###", "# #", "# #", "###"),
+    "P": ("###", "# #", "###", "#  "),
+    "R": ("###", "# #", "## ", "# #"),
+    "S": ("###", "#  ", " ##", "###"),
+    "T": ("###", " # ", " # ", " # "),
+    "U": ("# #", "# #", "# #", "###"),
+    "W": ("# # #", "# # #", "# # #", "#####"),
+    "Y": ("# #", "# #", " # ", " # "),
+    "1": ("#", "#", "#", "#", "#"),
+    "8": ("###", "# #", "###", "# #", "###"),
+    "9": ("###", "# #", "###", "  #", "###"),
+    "(": (" #", "# ", "# ", " #"),
+    ")": ("# ", " #", " #", "# "),
+    " ": (" ", " ", " ", " "),
+}
+
 
 def _cpc_flag_block(paths: list[Path], flag: int, checked: bool = True) -> bytes:
     """Return the data of the first block with this flag. The loader block
@@ -976,9 +1025,33 @@ def _cpc_flag_block(paths: list[Path], flag: int, checked: bool = True) -> bytes
     raise ValueError(f"CPC block {flag:02X}H not found")
 
 
+def _loading_screen_address(column: int, line: int) -> int:
+    """Return the VID0 offset of a byte column and displayed line."""
+    address = (line // 4) * LOADING_SCREEN_BYTES_PER_LINE + column
+    return (line % 4) << 6 | address & 0x3F | (address & 0xFC0) << 2
+
+
+def _draw_loading_credit(image: bytearray) -> None:
+    for x, top, text in LOADING_CREDIT:
+        for letter in text:
+            glyph = LOADING_CREDIT_FONT[letter]
+            for row, pixels in enumerate(glyph):
+                for offset, pixel in enumerate(pixels):
+                    if pixel != "#":
+                        continue
+                    column, odd = divmod(x + offset, 2)
+                    vram = _loading_screen_address(column, top + 4 - len(glyph) + row)
+                    shift = 0 if odd else 1
+                    if image[vram] >> shift & 0x55 not in LOADING_CREDIT_GROUND:
+                        raise ValueError("loading-screen credit covers the picture")
+                    image[vram] &= ~(0x55 << shift) & 0xFF
+                    image[vram] |= LOADING_CREDIT_INK << shift
+            x += len(glyph[0]) + 1
+
+
 def cpc_loading_screen(paths: list[Path]) -> bytes:
     """Return the VID0 image (0000H-3BFFH) of the CPC loading screen for the
-    TVC 16-colour mode with CRTC R1=80 and R6=48.
+    TVC 16-colour mode with CRTC R1=80 and R6=48, with LOADING_CREDIT added.
 
     The TVC wires VRAM bits 0-5 to MA0-5, bits 6-7 to RA0-1, and bits 8-13 to
     MA6-11, so with 80-byte lines each byte lands at a computed address.
@@ -1002,8 +1075,8 @@ def cpc_loading_screen(paths: list[Path]) -> bytes:
             left = (byte >> 7 & 1) | (byte >> 2 & 2) | (byte >> 3 & 4) | (byte << 2 & 8)
             byte <<= 1
             right = (byte >> 7 & 1) | (byte >> 2 & 2) | (byte >> 3 & 4) | (byte << 2 & 8)
-            address = (line // 4) * LOADING_SCREEN_BYTES_PER_LINE + column
-            vram = (line % 4) << 6 | address & 0x3F | (address & 0xFC0) << 2
+            vram = _loading_screen_address(column, line)
             # TVC 16-colour byte: left pixel IGRB in bits 7,5,3,1, right in 6,4,2,0.
             image[vram] = colors[left] << 1 | colors[right]
+    _draw_loading_credit(image)
     return bytes(image)

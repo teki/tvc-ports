@@ -1424,11 +1424,13 @@ buffer at `5B00H`, alternating page 2 between U2 and VID0. It stays up while
 LSCODE loads; the support-image routine `TVC_END_LOADING_SCREEN` then blanks
 the paper and restores `R1=64`, `R2=75`, and GRAPHICS 4 before `5E28H`.
 
-The CPC picture credits only Target Games ("Game idea by"). At the user's
-request (2026-12-24) `LOADING_CREDIT` in `cpc_graphics.py` adds "DESIGNED BY
-JULIAN GOLLOP" in black on the empty ground at the bottom left, in capitals
-modelled on the picture's own 3 x 4 letters. The build fails if a letter would
-cover anything but the ground colours.
+The CPC picture says "Game idea by Target Games" and has Blade's logo, but does
+not name Julian Gollop. With the user's wording (2026-12-25) `LOADING_CREDIT`
+in `cpc_graphics.py` adds "DESIGNED AND PROGRAMMED BY JULIAN GOLLOP", "(C) 1988
+TARGET GAMES", and "PUBLISHED BY BLADE SOFTWARE" in black on the empty ground.
+No gap is wide enough for the full lines, so they form three blocks between the
+soldiers' feet. The capitals are modelled on the picture's own 3 x 4 letters.
+The build fails if a letter would cover anything but the ground colours.
 
 ### Expansion scenarios (2026-10-17)
 

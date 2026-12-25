@@ -38,7 +38,7 @@ from rtvc import parse_rtvc_toml, run_tool
 
 EXPECTED_PATCHED_CAS = {
     "LOADER.CAS": ("lasersqd_loader.cas", "88f4f164c4b53242f8b12d1efbd5b6bdae006339a6bd1d9d50f049f7db207e31"),
-    "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "c26c56cda91ac602156082f7bd6209a87112be81ce17affdf5bdc683f8f82e32"),
+    "LS1.CAS": ("lasersqd_ls_7530_tvc.cas", "643bc8f52590d81d035ed1b1433695c9d1e4b359c34b81beca626f0b394b4ab0"),
     "LS2.CAS": ("lasersqd_lscode_5e28_tvc.cas", "1b80a5cd844bce03a25a87a1633989d8ef2dd6fd345fcf0ca4376cc6f4ba805c"),
 }
 

@@ -555,8 +555,9 @@ On 2026-11-05 a headless rtvc run (`boot12dos` snapshot, the DSK in A and B,
 
 ## Loading-Screen Credit
 
-On 2026-12-24, headless rtvc (`64kplus,tvc12,ex0:vtdos12`), `load "loader"`
-from the new disk: the loading picture showed "DESIGNED BY JULIAN GOLLOP" at
-the bottom left, clear of the soldiers, and the game went on to the
-`WHICH SCENARIO ?` menu. `uv run verify.py` passed with the new `LS1.CAS` hash.
-Not checked on a real TVC, where overscan may crop more of the left edge.
+On 2026-12-25, headless rtvc from the new disk: the loading picture showed the
+credits for Julian Gollop, Target Games, and Blade Software in three blocks
+between the soldiers' feet, all readable and clear of the picture, and the game
+went on to the `WHICH SCENARIO ?` menu. `uv run verify.py` passed with the new
+`LS1.CAS` hash. Not checked on a real TVC, where overscan may crop the left
+edge or the bottom line.
