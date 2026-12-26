@@ -12,6 +12,7 @@ sound:   the effects' data, timing, and port writes
 wall:    the first room's fake wall
 rooms:   every room's tiles, attributes, and picture against the cartridge
 skip:    the N and B keys
+keys:    I, J, K, L, C, and X, and false presses in the matrix
 title:   the start screen, starting, and Esc
 picture: the screen against the composed picture, and the background against
          tiles plus clouds
@@ -486,6 +487,27 @@ def check_skip():
     return "skip keys: correct, and they wrap around"
 
 
+def check_keys():
+    """The emulator has no false presses, so hold the fourth key as well."""
+    keys = {"J": LEFT, "L": RIGHT, "I": UP, "K": DOWN, "C": JUMP, "X": DASH}
+    cases = [  # keys pressed one after the other, and what the last one gives
+        *((key, bit) for key, bit in keys.items()),
+        ("IJ", UP | LEFT), ("ILX", UP | RIGHT | DASH), ("KL", DOWN | RIGHT), ("LCX", RIGHT | JUMP | DASH),
+        (("L", "C", "XK"), RIGHT | JUMP | DASH), (("K", "L", "XC"), DOWN | RIGHT | DASH),
+    ]
+    with Game() as game:
+        for groups, wanted in cases:
+            for left, group in zip(range(len(groups), 0, -1), groups):
+                for key in group:
+                    game.command("key_press", key=ord(key), duration=14 * left)
+                game.skip(4)
+            seen = game.read("KEYS")[0]
+            game.skip(10)
+            if seen != wanted or game.read("KEYS")[0]:
+                raise SystemExit(f"keys {groups}: {seen:06b} instead of {wanted:06b}")
+    return f"keys: {len(cases)} combinations correct"
+
+
 def check_title():
     cart, palette = acquire_cart(), config()["graphics"]["palette"]
     expected = bytes(
@@ -642,7 +664,7 @@ CHECKS = {
     **{f"objects{i}": (check_objects, i, 9) for i in range(9)},
     **{f"items{i}": (check_items, ITEM_ROOMS[i::4]) for i in range(4)},
     **{f"sound{i}": (check_sound, i, 4) for i in range(4)},
-    "texts": (check_texts,), "wall": (check_wall,), "skip": (check_skip,), "title": (check_title,),
+    "texts": (check_texts,), "wall": (check_wall,), "skip": (check_skip,), "keys": (check_keys,), "title": (check_title,),
     "picture0": (check_picture, 0), "picture6": (check_picture, 6),
     "picture4": (check_picture, 4), "picture21": (check_picture, 21),
     "picture7": (check_picture, 7), "picture20": (check_picture, 20),

@@ -10,7 +10,7 @@ WHITE, GREY, BLUE = 7, 6, 12  # PICO-8 colours
 TEXT = [
     (45, None, GREY, "ORIGINAL GAME BY"),
     (52, None, WHITE, "MADDY THORSON + NOEL BERRY"),
-    (66, 14, BLUE, "CURSOR KEYS"), (66, 66, GREY, "MOVE AND AIM"),
+    (66, 14, BLUE, "IJKL OR JOY"), (66, 66, GREY, "MOVE AND AIM"),
     (74, 14, BLUE, "C OR FIRE"), (74, 66, GREY, "JUMP"),
     (82, 14, BLUE, "X OR ACCEL"), (82, 66, GREY, "DASH"),
     (90, 14, BLUE, "T"), (90, 66, GREY, "GAME SPEED"),

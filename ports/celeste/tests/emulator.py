@@ -100,6 +100,10 @@ class Game:
     def go_to_room(self, room):
         self.write("NEXTRM", room + 1)
         self.stop_at("DONE", frames=400)
+        for _ in range(10):  # a frozen game loads the room when it goes on
+            if not self.read("NEXTRM")[0]:
+                break
+            self.stop_at("DONE", frames=400)
         self.stop_at("FRAME")
         if self.read("ROOM")[0] != room:
             raise RuntimeError(f"room {room} was not loaded")

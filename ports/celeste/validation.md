@@ -27,6 +27,8 @@ and then runs `tests/check_game.py`, which starts one headless emulator
   background picture with the cartridge. Reports the time while standing.
 - `skip`: B and N through the keyboard, including the wrap at both ends
   and the number of dashes.
+- `keys`: I, J, K, L, C, and X through the keyboard, alone and together, and
+  the false presses of a matrix without diodes.
 - `title`: the start screen's picture, starting, Esc, and a new game's result.
 - `picture0`, `picture4`, `picture6`, `picture7`, `picture20`, `picture21`: every
   eighth update, the screen must equal the
@@ -54,5 +56,10 @@ only looked at in screenshots. Nobody has listened to the sound yet.
 - T toggles the speed and flashes the border red, then green.
 - Screenshots of both rooms with clouds, snow, hair, platforms, and shake.
 
-Not checked: a real TVC and television (256 lines, the moved sync position,
+2026-12-26, rtvc:
+
+- `uv run verify.py` passed with I, J, K, and L added.
+
+Not checked: the keyboard's false presses on a real machine (only simulated by
+holding the fourth key), a real TVC and television (256 lines, the moved sync position,
 shake), joystick, riding platforms, and a complete play-through.

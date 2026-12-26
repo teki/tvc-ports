@@ -80,6 +80,18 @@ the player), which decides what happens within one step.
 A balloon can cover 18 rows of its column. `STRIPS` keeps the clean tiles
 behind each one. No balloon in the cartridge overlaps a spring or a floor.
 
+## Movement keys
+
+I, J, K, and L move like the joystick, for machines with a weak or broken one.
+The keyboard has no diodes
+([matrix](https://github.com/teki/rtvc/blob/master/info/tvc.md#keyboard)), and
+K, L (row 5) and C, X (row 6) share columns 1 and 2: any three of them also
+read as the fourth. `READKEYS` drops K when all four read as pressed, so that
+L + C + X dashes to the right. If K was down before, it drops C, so K + L + X
+dashes down and right. Two cases stay wrong on a real machine: K + L and then
+C also dashes, and K pressed while L and C are held dashes instead of aiming
+down. The joystick has no such cases with C and X.
+
 ## Keys, chests, memorial, orb, and flag
 
 A room has at most one of each, so `src/items.asm` keeps them in variables.

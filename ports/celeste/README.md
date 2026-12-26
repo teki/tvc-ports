@@ -11,7 +11,8 @@ Nobody has played it from start to end yet.
 
 ## Download
 
-Version 1.0 is on [itch.io](https://teki-gm.itch.io/celeste-classic-tvc) and
+Version 1.1 is on [itch.io](https://teki-gm.itch.io/celeste-classic-tvc), where
+it can also be played in the browser. The older version 1.0 is on
 [archive.org](https://archive.org/details/celeste-classic-videoton-tvc).
 Load `celeste.cas` in an emulator or on the machine.
 
@@ -39,7 +40,7 @@ checks its SHA-256. `rtvc -i` loads and starts the CAS directly.
 
 | Action | Keyboard | Joystick |
 | --- | --- | --- |
-| Move, aim | cursor keys | stick |
+| Move, aim | I, J, K, L | stick (built-in or external) |
 | Jump | C | fire |
 | Dash | X | accelerator |
 | Change speed | T | |

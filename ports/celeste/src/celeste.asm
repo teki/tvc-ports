@@ -81,6 +81,7 @@ SPAWNX  EQU VARS+20
 SPAWNY  EQU VARS+21
 PSKIP   EQU VARS+22             ; the skip keys that were down
 PQUIT   EQU VARS+23             ; Esc was pressed
+PDOWN   EQU VARS+24             ; the K key was down
 GOTFR   EQU VARS+128            ; fruit taken, one byte per room
 ; Player
 PST     EQU VARS+32             ; 0 spawning, 1 playing, 2 dead
@@ -432,7 +433,7 @@ CRTCEND:
 
 READKEYS:
         LD C,0
-        LD A,8                  ; cursor keys and joystick
+        LD A,8                  ; built-in and external joysticks
         CALL .row
         LD B,A
         LD A,9
@@ -457,10 +458,42 @@ READKEYS:
 .k5:    BIT 4,B                 ; accelerator
         JR Z,.k6
         SET K_X,C
-.k6:    LD A,6                  ; C jumps, X dashes, as on PICO-8
+.k6:    LD A,3                  ; I, J, K, and L: up, left, down, right
+        CALL .row
+        BIT 1,A
+        JR Z,.k6j
+        SET K_U,C
+.k6j:   LD A,5
+        CALL .row
+        LD D,A
+        LD A,6                  ; C jumps, X dashes, as on PICO-8
         CALL .row
         LD B,A
-        BIT 1,B
+; The matrix has no diodes: three of K, L, C, and X also read as the fourth.
+; Unless K was down before, take it for the false one, so that L, C, and X
+; still dash to the right. With K and L down it is C, the jump.
+        AND D
+        AND 06H
+        CP 06H
+        JR NZ,.clean
+        LD A,(PDOWN)
+        OR A
+        JR NZ,.falsec
+        RES 1,D
+        JR .clean
+.falsec: RES 1,B
+.clean: LD A,D
+        AND 02H
+        LD (PDOWN),A
+        JR Z,.k6l
+        SET K_D,C
+.k6l:   BIT 7,D
+        JR Z,.k6r
+        SET K_L,C
+.k6r:   BIT 2,D
+        JR Z,.k6c
+        SET K_R,C
+.k6c:   BIT 1,B
         JR Z,.k7
         SET K_J,C
 .k7:    BIT 2,B
